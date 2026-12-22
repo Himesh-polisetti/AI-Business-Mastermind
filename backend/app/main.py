@@ -1,7 +1,9 @@
 """FastAPI application entrypoint with lifespan management, security headers, and opt-in LangSmith."""
 
 from __future__ import annotations
-
+from pathlib import Path
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -21,6 +23,7 @@ from backend.app.reliability.security import AdmissionLimiter
 
 
 settings = get_settings()
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend_dist"
 log = configure_logging()
 limiter = AdmissionLimiter(settings.request_rate_limit)
 
@@ -80,6 +83,11 @@ for router in (health_router, database_health_router, chat_router):
 
 @app.get("/", tags=["root"])
 async def root():
+    index_file = FRONTEND_DIR / "index.html"
+
+    if index_file.is_file():
+        return FileResponse(index_file)
+
     return {
         "message": f"Welcome to {settings.app_name} API",
         "version": settings.app_version,
@@ -116,3 +124,11 @@ async def security_middleware(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     return response
+
+# Serve compiled React frontend assets
+if (FRONTEND_DIR / "assets").is_dir():
+    app.mount(
+        "/assets",
+        StaticFiles(directory=FRONTEND_DIR / "assets"),
+        name="frontend-assets",
+    )
