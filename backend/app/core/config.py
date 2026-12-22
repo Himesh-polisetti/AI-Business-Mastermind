@@ -37,7 +37,11 @@ class Settings(BaseSettings):
     smtp_security: Literal["starttls", "ssl"] = "starttls"
     smtp_timeout_seconds: float = Field(default=15.0, ge=3, le=30)
     signup_otp_secret: SecretStr = SecretStr("")
-
+    # Cloud LLM Provider
+    llm_provider: Literal["ollama", "groq"] = "ollama"
+    groq_api_key: SecretStr = SecretStr("")
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "qwen/qwen3.8-27b"
     # Ollama local LLM inference (conservative defaults for 4GB VRAM / 16GB RAM)
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_primary_model: str = "qwen3.5:4b-q4_K_M"
