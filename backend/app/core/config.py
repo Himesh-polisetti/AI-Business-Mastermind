@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     smtp_security: Literal["starttls", "ssl"] = "starttls"
     smtp_timeout_seconds: float = Field(default=15.0, ge=3, le=30)
     signup_otp_secret: SecretStr = SecretStr("")
+
+    # Cloud email provider
+    email_provider: Literal["smtp", "brevo"] = "smtp"
+    brevo_api_key: SecretStr = SecretStr("")
+    brevo_from_email: str = ""
+    brevo_from_name: str = "AI Business Mastermind"
     # Cloud LLM Provider
     llm_provider: Literal["ollama", "groq"] = "ollama"
     groq_api_key: SecretStr = SecretStr("")
