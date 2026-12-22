@@ -1,0 +1,63 @@
+"""Request-scoped evidence IDs, source policy verification and citation checks."""
+import re
+import json
+from typing import Any
+
+def evidence_rows(findings: list[dict], budget: int = 6400) -> list[dict]:
+    rows, seen = [], set()
+    for rank in range(6):
+        for finding in findings:
+            items = finding.get("items") or []
+            if rank >= len(items): continue
+            item = items[rank]
+            source = item.get("source") or item.get("url")
+            content = str(item.get("text") or item.get("content") or "")
+            calculation = item.get("calculation")
+            key = (source, content[:160], str(calculation))
+            if key in seen or not (content or calculation): continue
+            row = {"id": f"E{len(rows)+1:02d}", "agent":finding["agent"], "source":source,
+                   "method":item.get("retrieval_method"), "source_type":item.get("source_type"), "text":content[:950]}
+            if calculation is not None: row["calculation"] = calculation
+            if item.get("url"): row["url"] = item["url"]
+            if item.get("metadata", {}).get("page_number") is not None:
+                row["page"] = item["metadata"]["page_number"]
+            if len(json.dumps(rows+[row],ensure_ascii=False)) <= budget:
+                rows.append(row); seen.add(key)
+    return rows
+
+def source_errors(policy: dict, rows: list[dict]) -> list[str]:
+    errors = []
+    available = {r["agent"] for r in rows if r.get("source") or r.get("calculation") is not None}
+    for agent in policy.get("required", ()):
+        if agent not in available:
+            errors.append(f"Required {agent} evidence is unavailable.")
+    forbidden = set(policy.get("forbidden", ()))
+    if forbidden & {r["agent"] for r in rows}:
+        errors.append("Forbidden source evidence detected.")
+    methods = {m for r in rows if r["agent"] == "strategy" for m in str(r.get("method") or "").split("+")}
+    mode = policy.get("mode")
+    if mode == "vector" and "pinecone_dense" not in methods:
+        errors.append("No Pinecone dense evidence was retrieved.")
+    if mode in ("graph", "hybrid+graph", "agentic_hybrid_graph") and not any(r.get("source_type")=="knowledge_graph" for r in rows):
+        errors.append("No knowledge graph evidence was retrieved.")
+    if mode in ("hybrid", "hybrid+graph", "agentic_hybrid", "agentic_hybrid_graph") and not ({"pinecone_dense"} & methods and any(m.startswith("bm25") for m in methods)):
+        errors.append("Both dense and sparse retrieval evidence are required for the requested mode.")
+    return errors
+
+def citation_errors(answer: str, rows: list[dict], required: bool = False, required_agents=()) -> list[str]:
+    valid = {r["id"]:r for r in rows if r.get("source") or r.get("calculation") is not None}
+    cites = set(re.findall(r"\[(E\d+)\]", answer))
+    errors = []
+    if cites - valid.keys(): errors.append("Unknown evidence citation IDs.")
+    if required and not cites.intersection(valid): errors.append("Missing citations to supplied evidence.")
+    cited_agents = {valid[c]["agent"] for c in cites if c in valid}
+    if set(required_agents) - cited_agents: errors.append("Citations missing for a required source.")
+    urls = {r.get("url") for r in rows if r.get("url")}
+    if any(u.rstrip(".,;") not in urls for u in re.findall(r"https?://[^\s<>\]\)]+",answer)):
+        errors.append("Unsupported URL in answer.")
+    return errors
+
+def render_citations(answer: str, rows: list[dict]) -> str:
+    used = set(re.findall(r"\[(E\d+)\]", answer))
+    labels = [f"- [{r['id']}] {r.get('source') or 'Deterministic calculation'}" for r in rows if r["id"] in used]
+    return answer + ("\n\n**Evidence references**\n" + "\n".join(labels) if labels else "")

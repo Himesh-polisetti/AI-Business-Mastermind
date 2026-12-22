@@ -23,6 +23,18 @@ def client(monkeypatch):
     Base.metadata.create_all(bind=test_engine)
     from backend.app.api.routes import chat
     monkeypatch.setattr(chat, "get_session_factory", lambda: TestingSessionLocal)
+    from backend.app.core.config import get_settings
+    from pydantic import SecretStr
+    test_settings = get_settings().model_copy(update={
+        "smtp_host": "smtp.test.invalid",
+        "smtp_username": "sender@example.com",
+        "smtp_password": SecretStr("test-smtp-password"),
+        "smtp_from_email": "sender@example.com",
+        "signup_otp_secret": SecretStr("test-only-otp-secret-with-32-characters-abcdef"),
+    })
+    mailbox = {}
+    monkeypatch.setattr(chat, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(chat, "send_signup_code", lambda settings, email, code: mailbox.setdefault(email, []).append(code))
 
     def override_get_db():
         db = TestingSessionLocal()
@@ -33,6 +45,8 @@ def client(monkeypatch):
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as test_client:
+        test_client.test_mailbox = mailbox
+        test_client.test_settings = test_settings
         yield test_client
     app.dependency_overrides.clear()
     Base.metadata.drop_all(bind=test_engine)

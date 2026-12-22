@@ -1,0 +1,29 @@
+# Local deployment reference; HTTPS and trusted proxy configuration required for public use.
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.backend
+    env_file: .env
+    environment:
+      OLLAMA_BASE_URL: "${CONTAINER_OLLAMA_URL:-http://host.docker.internal:11434}"
+      MYSQL_HOST: "${CONTAINER_MYSQL_HOST:-host.docker.internal}"
+      APP_ENV: "${CONTAINER_APP_ENV:-development}"
+      RAG_LOCAL_INDEX_PATH: /app/storage/rag_index.sqlite
+      RAG_KNOWLEDGE_BASE_DIR: /app/knowledge_base
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./storage:/app/storage
+      - ./knowledge_base:/app/knowledge_base:ro
+    restart: unless-stopped
+  frontend:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

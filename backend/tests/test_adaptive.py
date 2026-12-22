@@ -10,30 +10,39 @@ def decision(route='direct', agents=None, **kw):
     return {'route':route,'request':'Fish business in Vizag','response':'Hello! How can I help?' if route=='direct' else '', 'agents':agents or [],**kw}
 
 def test_direct_bypasses_tools(monkeypatch):
-    generate=AsyncMock(return_value={'content':json.dumps(decision())})
+    generate=AsyncMock(side_effect=[
+        {"content":json.dumps(decision())},{"content":"Hello! How can I help?"},
+        {"content":json.dumps(decision())},{"content":"Hello! How can I help?"},
+        {"content": '{"passes":true,"feedback":""}'},
+    ])
     monkeypatch.setattr(router.OllamaService,'generate',generate)
     monkeypatch.setattr(nodes,'worker',AsyncMock(side_effect=AssertionError('No tools expected')))
     result=asyncio.run(business_graph.ainvoke({'question':'hello'}))
+    assert result['route']=='direct' and result['routing_method']=='llm'
     assert result['final_answer']=='Hello! How can I help?'
-    assert generate.await_count==1
+    assert generate.await_count==2
+    llm_result=asyncio.run(business_graph.ainvoke({'question':'Tell me something encouraging about resilience in family enterprises'}))
+    assert llm_result['final_answer']=='Hello! How can I help?'
+    assert llm_result['routing_method']=='llm'
+    assert [c.kwargs["purpose"] for c in generate.await_args_list]==["router","direct_chat","router","direct_chat","relevance_check"]
 
 def test_local_search_only(monkeypatch):
-    generate=AsyncMock(side_effect=[{'content':json.dumps(decision('agent',['market'],search_queries=['Vizag fish suppliers']))},{'content':'Preliminary advice'}])
+    generate=AsyncMock(side_effect=[{'content':json.dumps(decision('agent',['market'],search_queries=['Vizag fish suppliers']))},{'content':'Preliminary advice [E01]'},{'content':'{"passes":true,"feedback":""}'}])
     monkeypatch.setattr(router.OllamaService,'generate',generate)
     search=AsyncMock(return_value=[{'content':'Supplier information','url':'https://example.org'}])
     monkeypatch.setattr(nodes.ResearchService,'search',search)
     monkeypatch.setattr(nodes.RAGService,'search',AsyncMock(side_effect=AssertionError('No RAG expected')))
-    result=asyncio.run(business_graph.ainvoke({'question':'fish suppliers','context':'user: Vizag'}))
-    assert result['complexity']=='moderate' and result['final_answer']=='Preliminary advice'
+    result=asyncio.run(business_graph.ainvoke({'question':'Check current fish supplier rates and reliability','context':'user: Vizag'}))
+    assert result['complexity']=='moderate' and result['final_answer'].startswith('Preliminary advice [E01]')
     search.assert_awaited_once_with('Vizag fish suppliers')
-    assert generate.await_count==2
+    assert generate.await_count==3
 
 def test_strategy_only(monkeypatch):
-    monkeypatch.setattr(router.OllamaService,'generate',AsyncMock(side_effect=[{'content':json.dumps(decision('agent',['strategy'],rag_query='customer retention'))},{'content':'Try a referral pilot'}]))
-    monkeypatch.setattr(nodes.RAGService,'search',AsyncMock(return_value=[{'text':'Retention framework'}]))
+    monkeypatch.setattr(router.OllamaService,'generate',AsyncMock(side_effect=[{'content':json.dumps(decision('agent',['strategy'],rag_query='customer retention'))},{'content':'Try a referral pilot [E01]'},{'content':'{"passes":true,"feedback":""}'}]))
+    monkeypatch.setattr(nodes.RAGService,'search',AsyncMock(return_value=[{'text':'Retention framework','source':'retention.pdf#page=1','retrieval_method':'pinecone_dense'}]))
     monkeypatch.setattr(nodes.ResearchService,'search',AsyncMock(side_effect=AssertionError('No web expected')))
-    result=asyncio.run(business_graph.ainvoke({'question':'customer retention strategy'}))
-    assert result['final_answer']=='Try a referral pilot'
+    result=asyncio.run(business_graph.ainvoke({'question':'Which retention playbook works for repeat seafood buyers?'}))
+    assert result['final_answer'].startswith('Try a referral pilot [E01]')
 
 def test_dependency_and_parallel(monkeypatch):
     d=decision('planned',['market','opportunity'],search_queries=['demand','suppliers'])

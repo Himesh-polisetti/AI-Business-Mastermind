@@ -21,8 +21,16 @@ DATABASE_URL = URL.create(
 
 @lru_cache
 def get_engine() -> Engine:
-    """Create the MySQL engine only when a database connection is first needed."""
-    return create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=3600)
+    """Create the MySQL engine lazily with bounded pooling and pre-ping health checks."""
+    s = get_settings()
+    return create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_size=s.db_pool_size,
+        max_overflow=s.db_max_overflow,
+        pool_timeout=s.db_pool_timeout,
+        pool_recycle=s.db_pool_recycle,
+    )
 
 
 @lru_cache

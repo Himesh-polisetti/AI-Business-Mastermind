@@ -7,15 +7,14 @@ import time
 from pathlib import Path
 from pypdf import PdfReader
 
+from backend.app.core.config import get_settings
 from backend.app.services.rag import RAGService
 
 # ==========================================
 # CONFIGURATION
 # ==========================================
 
-KNOWLEDGE_BASE = Path(
-    r"E:\Downloads\knowledge_base"
-)
+KNOWLEDGE_BASE = Path(get_settings().rag_knowledge_base_dir)
 
 MANIFEST = KNOWLEDGE_BASE / "ingestion_manifest.json"
 ERROR_LOG = KNOWLEDGE_BASE / "ingestion_errors.txt"

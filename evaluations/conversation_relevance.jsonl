@@ -1,0 +1,4 @@
+{"history":"user: Compare five coconut businesses in Srikakulam with sources and financial scenarios.","question":"What are the major limitations in coconut business?","expected_route":"direct","expected_topics":["risks","supply","costs"],"avoid":"Repeating five opportunity feasibility analyses"}
+{"history":"user: My business is coconut oil processing in Srikakulam.","question":"Find current local machinery suppliers with sources.","expected_route":"agent","expected_agents":["market"]}
+{"history":"user: Compare coconut business options.","question":"What is working capital?","expected_route":"direct","avoid":"Full feasibility analysis"}
+{"history":"user: I have a coconut business idea.","question":"Compare five options with current sources, financial scenarios and a roadmap.","expected_route":"planned"}

@@ -1,0 +1,12 @@
+{"question":"Using the internal knowledge base only, explain the business opportunity screening framework and the criteria used to evaluate whether a business idea is feasible. Provide document names and page references. Do not use web search.","expected":"agent","agents":["strategy"],"forbidden":["market"],"category":"explicit_source"}
+{"question":"Explain the usual steps to test a product idea.","source_mode":"vector","expected":"agent","agents":["strategy"],"rag_mode":"vector","forbidden":["market","document"],"category":"explicit_source"}
+{"question":"Show the relationship between CGTMSE and MSME.","source_mode":"graph","expected":"agent","agents":["strategy"],"rag_mode":"graph","forbidden":["market","document"],"category":"explicit_source"}
+{"question":"What are today's wholesale rates for tomatoes in Pune?","expected":"agent","agents":["market"],"category":"current_data"}
+{"question":"How can I retain customers of a small bookstore?","expected":"agent","agents":["strategy"],"category":"strategy"}
+{"question":"Surat","context":"user: Check current local competitor conditions for a textile shop\nassistant: Which city or district should I use?","expected":"agent","agents":["market"],"category":"followup"}
+{"question":"Go ahead","context":"user: Research current wholesale prices in Pune\nassistant: Shall I look up current prices?","expected":"agent","agents":["market"],"category":"followup"}
+{"question":"What is working capital?","context":"user: Use Pinecone to compare coconut businesses in Srikakulam\nassistant: Here are some opportunities.","expected":"direct","agents":[],"category":"topic_change"}
+{"question":"Find the projected revenue in this report","document":"Report available","private_documents":[{"filename":"report.txt"}],"expected":"agent","agents":["document"],"category":"document"}
+{"question":"Calculate operating profit","financial_inputs":{"price":50,"variable_cost":30,"fixed_cost":1000,"units":100,"investment":2000},"expected":"agent","agents":["finance"],"category":"finance"}
+{"question":"Use Pinecone and do not use Pinecone","expected":"fallback","agents":[],"category":"conflict"}
+{"question":"Explain market positioning with no external sources","source_mode":"none","expected":"direct","agents":[],"forbidden":["market","strategy","document"],"category":"explicit_source"}

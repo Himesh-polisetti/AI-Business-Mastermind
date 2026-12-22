@@ -1,0 +1,83 @@
+{"question": "hello how its goin", "expected": "direct", "agents": [], "offline": true}
+{"question": "hey there", "expected": "direct", "agents": [], "offline": true}
+{"question": "hi", "expected": "direct", "agents": [], "offline": true}
+{"question": "good morning", "expected": "direct", "agents": [], "offline": true}
+{"question": "how are you", "expected": "direct", "agents": [], "offline": true}
+{"question": "thank you", "expected": "direct", "agents": [], "offline": true}
+{"question": "bye", "expected": "direct", "agents": [], "offline": true}
+{"question": "can you help me", "expected": "direct", "agents": [], "offline": true}
+{"question": "i need help", "expected": "direct", "agents": [], "offline": true}
+{"question": "can you help me to start a bussiness", "expected": "direct", "agents": [], "offline": true}
+{"question": "i wanna start a bussiness", "expected": "direct", "agents": [], "offline": true}
+{"question": "I want to start my own business", "expected": "direct", "agents": [], "offline": true}
+{"question": "could you guide me to launch a business", "expected": "direct", "agents": [], "offline": true}
+{"question": "please help me start a business", "expected": "direct", "agents": [], "offline": true}
+{"question": "I am thinking of starting a business", "expected": "direct", "agents": [], "offline": true}
+{"question": "what is SWOT analysis", "expected": "direct", "agents": [], "offline": true}
+{"question": "define MVP", "expected": "direct", "agents": [], "offline": true}
+{"question": "what is ROI", "expected": "direct", "agents": [], "offline": true}
+{"question": "explain break-even point", "expected": "direct", "agents": [], "offline": true}
+{"question": "what is a business plan", "expected": "direct", "agents": [], "offline": true}
+{"question": "what is market research", "expected": "direct", "agents": [], "offline": true}
+{"question": "suggest three business ideas", "expected": "direct", "agents": [], "offline": true}
+{"question": "suggest 3 low-cost business ideas", "expected": "direct", "agents": [], "offline": true}
+{"question": "give me business ideas with a small budget", "expected": "direct", "agents": [], "offline": true}
+{"question": "I want to start a fish business", "expected": "direct", "agents": [], "offline": true}
+{"question": "calculate my break-even point", "expected": "direct", "agents": [], "offline": true}
+{"question": "calculate my ROI", "expected": "direct", "agents": [], "offline": true}
+{"question": "compute monthly profit", "expected": "direct", "agents": [], "offline": true}
+{"question": "find suppliers", "expected": "direct", "agents": [], "offline": true}
+{"question": "create a business plan", "expected": "direct", "agents": [], "offline": true}
+{"question": "summarize my PDF", "expected": "direct", "agents": [], "offline": true}
+{"question": "analyze this report", "expected": "direct", "agents": [], "offline": true}
+{"question": "can you help me to start a bussiness", "expected": "direct", "agents": [], "project_context": {"name": "Shrimp pond business", "description": "Exploring aquaculture in Andhra Pradesh"}, "offline": true}
+{"question": "fish farming", "expected": "direct", "agents": [], "context": "assistant: What type of business are you interested in starting?", "offline": true}
+{"question": "Vizag", "expected": "direct", "agents": [], "context": "user: I want a fish shop\nassistant: Where are you planning to start it?", "offline": true}
+{"question": "okay", "expected": "direct", "agents": [], "context": "assistant: We can brainstorm ideas together.", "offline": true}
+{"question": "major markets in vizag", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "find fish suppliers in Vizag", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "list wholesale markets in Hyderabad", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "where are local fish suppliers in Vizag", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "find suppliers", "expected": "agent", "agents": ["market"], "context": "user: I want a fish shop in Visakhapatnam", "offline": true}
+{"question": "find suppliers", "expected": "agent", "agents": ["market"], "project_context": {"name": "Fish shop", "description": "Location: Vizag"}, "offline": true}
+{"question": "how can I attract customers to my fish shop", "expected": "agent", "agents": ["strategy"], "offline": true}
+{"question": "how do I retain customers", "expected": "agent", "agents": ["strategy"], "offline": true}
+{"question": "how to acquire customers", "expected": "agent", "agents": ["strategy"], "offline": true}
+{"question": "summarize this report", "expected": "agent", "agents": ["document"], "document": "Sales grew 10% in the supplied report.", "offline": true}
+{"question": "calculate profit", "expected": "agent", "agents": ["finance"], "financial_inputs": {"price": 50, "variable_cost": 30, "fixed_cost": 1000, "units": 100, "investment": 2000}, "offline": true}
+{"question": "Give me a few encouraging words before I launch my first shop", "expected": "direct", "agents": []}
+{"question": "How do entrepreneurs deal with fear of failure?", "expected": "direct", "agents": []}
+{"question": "I have no idea what kind of work suits me", "expected": "direct", "agents": []}
+{"question": "I have a small budget and don't know where to begin", "expected": "direct", "agents": []}
+{"question": "Explain the difference between gross and net income", "expected": "direct", "agents": []}
+{"question": "Brainstorm new products using leftover fabric", "expected": "direct", "agents": []}
+{"question": "What are some low-risk ways to test an idea?", "expected": "direct", "agents": []}
+{"question": "Find suppliers without using web search", "expected": "direct", "agents": []}
+{"question": "Give a simple customer strategy without RAG", "expected": "direct", "agents": []}
+{"question": "Hello, find fish suppliers in Vizag", "expected": "agent", "agents": ["market"]}
+{"question": "current shrimp prices in Andhra Pradesh", "expected": "agent", "agents": ["market"]}
+{"question": "latest government schemes for small businesses in India", "expected": "agent", "agents": ["market"]}
+{"question": "top restaurants in Hyderabad", "expected": "agent", "agents": ["market"]}
+{"question": "what are the current retail fish prices in Vizag", "expected": "agent", "agents": ["market"]}
+{"question": "Which retention playbook works for repeat seafood buyers?", "expected": "agent", "agents": ["strategy"]}
+{"question": "Analyze demand, suppliers, competition, strategy and profitability for a fish business in Vizag with 2 lakh", "expected": "planned", "agents": ["market", "strategy", "finance", "opportunity"]}
+{"question": "Compare market demand, marketing strategy and expected profitability for a dairy in Hyderabad", "expected": "planned", "agents": ["market", "strategy", "finance"]}
+{"question": "best business in my area", "expected": "direct", "agents": [], "offline": true}
+{"question": "find fish suppliers near me", "expected": "direct", "agents": [], "offline": true}
+{"question": "i wanna start a business in my city", "expected": "direct", "agents": [], "offline": true}
+{"question": "can you analyse the weather and marketting compititions and conditions", "context": "user: I want to start a shrimp pond business in Vizag\nassistant: Great! What would you like to analyze?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "analyse", "context": "user: I want to start a shrimp pond business in Vizag\nassistant: Great! What would you like to analyze?\nuser: can you analyse the weather and marketting compititions and conditions\nassistant: Would you like general climate data or specific market trends?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "analyze it", "context": "user: I want to start a shrimp pond business in Vizag\nassistant: Great! What would you like to analyze?\nuser: can you analyse the weather and marketting compititions and conditions\nassistant: Would you like general climate data or specific market trends?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "both", "context": "user: I want to start a shrimp pond business in Vizag\nassistant: Great! What would you like to analyze?\nuser: can you analyse the weather and marketting compititions and conditions\nassistant: Would you like general climate data or specific market trends?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "go ahead", "context": "user: I want to start a shrimp pond business in Vizag\nassistant: Great! What would you like to analyze?\nuser: can you analyse the weather and marketting compititions and conditions\nassistant: Would you like general climate data or specific market trends?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "proceed", "context": "user: I want to start a shrimp pond business in Vizag\nassistant: Great! What would you like to analyze?\nuser: can you analyse the weather and marketting compititions and conditions\nassistant: Would you like general climate data or specific market trends?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "analyse", "context": "user: I want to start a shrimp pond business in Vizag\nassistant: Great! What would you like to analyze?\nuser: can you analyse the weather and marketting compititions and conditions\nassistant: Would you like general climate data or specific market trends?\nuser: analyse\nassistant: Would you like to proceed?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "can you analyse the weather and marketting compititions and conditions", "context": "user: I want to start a shrimp pond", "expected": "direct", "agents": [], "offline": true}
+{"question": "Vizag", "context": "user: I want to start shrimp farming\nuser: can you analyse the weather and marketting compititions and conditions\nassistant: Which city or district should I use for the weather and local market analysis?", "expected": "agent", "agents": ["market"], "offline": true}
+{"question": "budget is 50000 and skills were i can cook", "context": "user: I want to start a business in Vizag\nassistant: What is your budget and what skills do you have?", "expected": "direct", "agents": [], "expected_memory_contains": {"budget": "50000", "skills": "cook"}}
+{"question": "actually budget is 80000", "business_memory": {"budget": "50000", "location": "Vizag", "skills": "cooking"}, "expected": "direct", "agents": [], "expected_memory_contains": {"budget": "80000", "skills": "cook", "location": "Vizag"}}
+{"question": "what ideas fit me?", "business_memory": {"budget": "50000", "skills": "cooking", "location": "Vizag"}, "expected": "direct", "agents": [], "expected_memory_contains": {"budget": "50000", "skills": "cook"}}
+{"question": "Zephyr revenue", "document": "Private document available", "private_documents": [{"filename": "forecast.txt"}], "expected": "agent", "agents": ["document"]}
+{"question": "summarize this file", "document": "Private document available", "private_documents": [{"filename": "long.txt"}], "expected": "agent", "agents": ["document"]}
+{"question": "Find the projected revenue", "document": "Private document available", "private_documents": [{"filename": "forecast.txt"}], "expected": "agent", "agents": ["document"]}
+{"question": "Hello there", "document": "Private document available", "private_documents": [{"filename": "forecast.txt"}], "expected": "direct", "agents": []}

@@ -11,7 +11,10 @@ def fake_graph(monkeypatch):
     monkeypatch.setattr(chat.business_graph,'astream',stream)
 
 def signup(client,email='test@example.com'):
-    return client.post('/api/v1/chat/signup',json={'name':'Test','email':email,'password':'test-password-123'})
+    r = client.post('/api/v1/chat/signup',json={'name':'Test','email':email,'password':'test-password-123'})
+    if r.status_code != 202:
+        return r
+    return client.post('/api/v1/chat/signup/verify', json={'challenge_id':r.json()['challenge_id'], 'code':client.test_mailbox[email][-1]})
 
 def ask(client):
     r=client.post('/api/v1/chat/ask',json={'question':'hello'})
