@@ -102,7 +102,8 @@ class Settings(BaseSettings):
     rag_graph_max_results: int = Field(default=6, ge=1, le=20)
     rag_knowledge_base_dir: str = str(PROJECT_ROOT / "knowledge_base")
     rag_local_index_path: str = str(PROJECT_ROOT / "storage" / "rag_index.sqlite")
-
+    embedding_provider: Literal["ollama", "pinecone"] = "ollama"
+    pinecone_embedding_model: str = "llama-text-embed-v2"
     # Private attachments: optional CPU OCR and opt-in local vision model.
     tesseract_cmd: str = ""
     ocr_language: str = "eng"

@@ -198,7 +198,7 @@ class RAGService:
         chunks = self.split_text(text)
         if not chunks:
             raise ValueError("The document contains no extractable text.")
-        vectors = await OllamaService().embed(chunks)
+        vectors = await OllamaService().embed(chunks,input_type="passage",)
         if len(vectors) != len(chunks):
             raise ValueError("Embedding count mismatch.")
         index = await asyncio.to_thread(self._index, len(vectors[0]))

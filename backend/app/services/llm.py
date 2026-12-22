@@ -1,7 +1,6 @@
-"""Pooled Ollama client with timing telemetry, caching, batch embeddings, and streaming."""
+"""Local Ollama and Groq generation, Pinecone embeddings, and timing telemetry."""
 
 from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -75,6 +74,140 @@ def _ns_to_ms(value: Any) -> float:
 class OllamaService:
     def __init__(self) -> None:
         self.settings = get_settings()
+
+    async def _generate_groq(
+        self,
+        messages: list[dict],
+        *,
+        num_predict: int | None = None,
+        schema: dict | str | None = None,
+        think: bool = False,
+        purpose: str = "generate",
+        stream: bool = False,
+        on_token: TokenCallback | None = None,
+    ) -> dict:
+        """Generate via Groq's OpenAI-compatible API without changing local Ollama."""
+        s = self.settings
+        api_key = s.groq_api_key.get_secret_value()
+        if not api_key:
+            raise OllamaError("Groq API key is not configured.")
+
+        cloud_messages = []
+        for message in messages:
+            if message.get("images"):
+                raise OllamaError("Cloud vision integration is not configured.")
+            cloud_messages.append({
+                "role": message["role"],
+                "content": message.get("content", ""),
+            })
+
+        payload: dict[str, Any] = {
+            "model": s.groq_model,
+            "messages": cloud_messages,
+            "temperature": s.ollama_temperature,
+            "max_completion_tokens": num_predict or s.ollama_num_predict,
+            "reasoning_effort": "low" if think else "none",
+            "stream": stream,
+        }
+        if purpose in ("router", "relevance_check", "planner", "finance_plan", "claim_review"):
+            payload["temperature"] = 0
+        if isinstance(schema, dict):
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "agent_response",
+                    "strict": False,
+                    "schema": schema,
+                },
+            }
+        elif schema == "json":
+            payload["response_format"] = {"type": "json_object"}
+            cloud_messages.insert(0, {
+                "role": "system",
+                "content": "Return a valid JSON object.",
+            })
+
+        url = s.groq_base_url.rstrip("/") + "/chat/completions"
+        headers = {"Authorization": f"Bearer {api_key}"}
+        client = _get_client(s.ollama_timeout_seconds, s.ollama_connect_timeout_seconds)
+        sem = _get_semaphore(s.ollama_max_concurrency)
+        started = time.perf_counter()
+        parts: list[str] = []
+        finish_reason = None
+        usage = {}
+        actual_model = s.groq_model
+
+        try:
+            async with sem:
+                reserve("llm")
+                if stream:
+                    completed = False
+                    async with client.stream("POST", url, headers=headers, json=payload) as response:
+                        response.raise_for_status()
+                        async for line in response.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            raw = line[5:].strip()
+                            if raw == "[DONE]":
+                                completed = True
+                                break
+                            if not raw:
+                                continue
+                            chunk = json.loads(raw)
+                            if chunk.get("error"):
+                                raise OllamaError("Groq streaming failed.")
+                            usage = chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage") or usage
+                            actual_model = chunk.get("model") or actual_model
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            choice = choices[0]
+                            token = (choice.get("delta") or {}).get("content") or ""
+                            if token:
+                                parts.append(token)
+                                if on_token is not None:
+                                    await on_token(token)
+                            finish_reason = choice.get("finish_reason") or finish_reason
+                    if not completed and not finish_reason:
+                        raise OllamaError("Groq stream ended unexpectedly.")
+                    content = "".join(parts).strip()
+                else:
+                    response = await client.post(url, headers=headers, json=payload)
+                    response.raise_for_status()
+                    data = response.json()
+                    choice = data["choices"][0]
+                    content = (choice["message"].get("content") or "").strip()
+                    finish_reason = choice.get("finish_reason")
+                    actual_model = data.get("model") or actual_model
+                    usage = data.get("usage") or {}
+
+            if not content:
+                raise OllamaError("Groq returned an empty response.")
+            timing = self._record_metrics(
+                {
+                    "prompt_eval_count": usage.get("prompt_tokens", 0),
+                    "eval_count": usage.get("completion_tokens", 0),
+                },
+                model=actual_model,
+                purpose=purpose,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                streamed=stream,
+                used_fallback=False,
+            )
+            return {
+                "content": content,
+                "model": actual_model,
+                "used_fallback": False,
+                "truncated": finish_reason == "length",
+                "timing": timing,
+            }
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code == 429:
+                raise OllamaError("Groq rate limit or quota exceeded. Try again later.") from exc
+            raise OllamaError(f"Groq request failed (HTTP {code}).") from exc
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+            raise OllamaError("Groq request failed or returned an invalid response.") from exc
 
     def _build_payload(
         self,
@@ -166,6 +299,11 @@ class OllamaService:
         purpose: str = "generate",
     ) -> dict:
         s = self.settings
+        if getattr(s, "llm_provider", "ollama") == "groq":
+            return await self._generate_groq(
+                messages, num_predict=num_predict, schema=schema,
+                think=think, purpose=purpose,
+            )
         selected = model or s.ollama_primary_model
         payload = self._build_payload(
             messages,
@@ -259,6 +397,11 @@ class OllamaService:
     ) -> dict:
         """Stream tokens from Ollama's /api/chat endpoint with graceful fallback."""
         s = self.settings
+        if getattr(s, "llm_provider", "ollama") == "groq":
+            return await self._generate_groq(
+                messages, num_predict=num_predict, think=think,
+                purpose=purpose, stream=True, on_token=on_token,
+            )
         selected = model or s.ollama_primary_model
         candidates = [selected]
         if not model and not s.ollama_single_model_mode and selected != s.ollama_secondary_model:
@@ -328,10 +471,57 @@ class OllamaService:
 
         raise OllamaError(f"Ollama streaming failed: {last_error}") from last_error
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(
+        self, texts: list[str], *, input_type: str = "query"
+    ) -> list[list[float]]:
         if not texts:
             return []
         s = self.settings
+        if getattr(s, "embedding_provider", "ollama") == "pinecone":
+            from pinecone import Pinecone
+
+            if not s.pinecone_api_key:
+                raise OllamaError("Pinecone API key is missing.")
+
+            if input_type not in ("query", "passage"):
+                raise ValueError("Invalid embedding input type.")
+
+            pc = Pinecone(api_key=s.pinecone_api_key)
+
+            vectors = []
+
+            for start in range(0, len(texts), 16):
+                batch = texts[start:start + 16]
+
+                response = await asyncio.to_thread(
+                    pc.inference.embed,
+                    model=s.pinecone_embedding_model,
+                    inputs=batch,
+                    parameters={
+                        "input_type": input_type,
+                        "truncate": "END",
+                        "dimension": 1024,
+                    },
+                )
+
+                embeddings = list(response)
+
+                if len(embeddings) != len(batch):
+                    raise OllamaError(
+                        "Pinecone embedding count mismatch."
+                    )
+
+                for item in embeddings:
+                    values = list(item["values"])
+
+                    if len(values) != 1024:
+                        raise OllamaError(
+                            "Pinecone embedding dimension mismatch."
+                        )
+
+                    vectors.append(values)
+
+            return vectors
         telemetry = get_telemetry()
         started = time.perf_counter()
 
@@ -417,6 +607,30 @@ class OllamaService:
 
     async def health(self) -> dict[str, Any]:
         s = self.settings
+        if getattr(s, "llm_provider", "ollama") == "groq":
+            api_key = s.groq_api_key.get_secret_value()
+            result = {
+                "provider": "groq",
+                "reachable": False,
+                "models": [],
+                "loaded_models": [],
+                "primary_model": s.groq_model,
+                "embedding_provider": getattr(s, "embedding_provider", "ollama"),
+            }
+            if not api_key:
+                return {**result, "error": "Groq API key is not configured."}
+            try:
+                client = _get_client(10.0, 3.0)
+                response = await client.get(
+                    s.groq_base_url.rstrip("/") + "/models",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+                response.raise_for_status()
+                models = [m["id"] for m in response.json().get("data", []) if m.get("id")]
+                return {**result, "reachable": True, "models": models,
+                        "model_available": s.groq_model in models}
+            except (httpx.HTTPError, ValueError, KeyError):
+                return {**result, "error": "Groq model listing failed."}
         base = s.ollama_base_url.rstrip("/")
         client = _get_client(10.0, 3.0)
         try:
