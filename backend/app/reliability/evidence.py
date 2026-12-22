@@ -18,6 +18,9 @@ def evidence_rows(findings: list[dict], budget: int = 6400) -> list[dict]:
             row = {"id": f"E{len(rows)+1:02d}", "agent":finding["agent"], "source":source,
                    "method":item.get("retrieval_method"), "source_type":item.get("source_type"), "text":content[:950]}
             if calculation is not None: row["calculation"] = calculation
+            if item.get("evidence_scope"): row["scope"] = item["evidence_scope"]
+            if item.get("weak_relevance"): row["weak_relevance"] = True
+            if item.get("relevance_score") is not None: row["relevance_score"] = item["relevance_score"]
             if item.get("url"): row["url"] = item["url"]
             if item.get("metadata", {}).get("page_number") is not None:
                 row["page"] = item["metadata"]["page_number"]
@@ -36,7 +39,7 @@ def source_errors(policy: dict, rows: list[dict]) -> list[str]:
         errors.append("Forbidden source evidence detected.")
     methods = {m for r in rows if r["agent"] == "strategy" for m in str(r.get("method") or "").split("+")}
     mode = policy.get("mode")
-    if mode == "vector" and "pinecone_dense" not in methods:
+    if mode in ("vector", "agentic_vector") and "pinecone_dense" not in methods:
         errors.append("No Pinecone dense evidence was retrieved.")
     if mode in ("graph", "hybrid+graph", "agentic_hybrid_graph") and not any(r.get("source_type")=="knowledge_graph" for r in rows):
         errors.append("No knowledge graph evidence was retrieved.")
@@ -59,5 +62,12 @@ def citation_errors(answer: str, rows: list[dict], required: bool = False, requi
 
 def render_citations(answer: str, rows: list[dict]) -> str:
     used = set(re.findall(r"\[(E\d+)\]", answer))
-    labels = [f"- [{r['id']}] {r.get('source') or 'Deterministic calculation'}" for r in rows if r["id"] in used]
+    labels = []
+    for r in rows:
+        if r["id"] not in used:
+            continue
+        source = str(r.get("source") or "Deterministic calculation")
+        if r.get("page") is not None and "#page=" not in source.lower():
+            source += f" (page {r['page']})"
+        labels.append(f"- [{r['id']}] {source}")
     return answer + ("\n\n**Evidence references**\n" + "\n".join(labels) if labels else "")

@@ -48,7 +48,8 @@ class RoutingContract(unittest.TestCase):
         for mode in ("hybrid", "graph", "hybrid+graph", "agentic_hybrid", "agentic_hybrid_graph"):
             r, _, _ = self.run_route({"question":"Help with this issue"},
                 reply("agent", ["strategy"], rag_mode=mode))
-            self.assertEqual(r["decision"]["rag_mode"], mode)
+            # v1.7 deliberately normalizes automatic selection to Pinecone only.
+            self.assertEqual(r["decision"]["rag_mode"], "agentic_vector" if mode.startswith("agentic") else "vector")
             s = select_rag_strategy("no specific keywords", requested_mode=mode)
             self.assertEqual(s.strategy, mode)
 

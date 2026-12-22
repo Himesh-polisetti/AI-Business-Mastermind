@@ -65,7 +65,7 @@ class Decision(BaseModel):
                 self.rag_mode = None
             else:
                 self.rag_query = self.rag_query.strip() or self.request[:400]
-                self.rag_mode = self.rag_mode or "hybrid"
+                self.rag_mode = self.rag_mode or "vector"
         return self
 
 
@@ -98,7 +98,7 @@ Routes:
 - planned + agents=[necessary specialists]: complex multi-step comparison, feasibility or dependent tasks.
 Explicit requests for current research, sources, document analysis or knowledge-base strategies MUST route to the corresponding tools, not direct. Choose the minimum needed; respect opt-outs. Do not ask permission to do work already requested.
 Agents: market=current/local demand, prices, competitors, suppliers, regulations, weather (web); strategy=knowledge-base frameworks and playbooks (RAG); finance=cost/profit/cash flow/calculations; opportunity=compare business opportunities with evidence; document=private attached file facts. Only use document if attachment_present; never answer file-specific questions from memory. For unrelated greetings don't select document merely because a file is attached. If full_document_summary=true select document. Never include private names/excerpts/credentials in web queries.
-Use request only to clarify referents in the latest task; preserve its scope and never add deliverables. For market include up to 3 focused standalone search_queries. For strategy include rag_query and rag_mode: vector for Pinecone-only search, hybrid for passages, graph/hybrid+graph for relationships, agentic_hybrid/agentic_hybrid_graph for iterative research. Otherwise omit or use none.
+Use request only to clarify referents in the latest task; preserve its scope and never add deliverables. For market include up to 3 focused standalone search_queries. For strategy include rag_query and rag_mode: vector for Pinecone-only search, agentic_vector for iterative Pinecone research. Legacy hybrid or graph modes only when explicitly requested. Otherwise omit or use none.
 memory_update: only newly supplied/corrected user facts as strings (budget, location, skills, resources, business_idea, goal, constraints); omit unknowns. Preserve currency; never invent facts. clear is a list of fields explicitly retracted. Do not clear facts just because they were not repeated. Use recent user facts to interpret follow-ups.
 
 Examples (JSON output, not answers):
@@ -107,8 +107,8 @@ I want to start a business -> {"route":"direct","agents":[],"intent":"clarificat
 Budget is 50000 and I can cook -> {"route":"direct","agents":[],"intent":"followup","memory_update":{"budget":"50000","skills":"cooking"}}
 Find local suppliers in Vizag -> {"route":"agent","agents":["market"],"request":"Find local suppliers in Vizag","search_queries":["relevant suppliers Vizag"]}
 Summarize this file (attachment available) -> {"route":"agent","agents":["document"],"intent":"document"}
-Use your playbooks to improve retention -> {"route":"agent","agents":["strategy"],"rag_mode":"hybrid","rag_query":"customer retention strategies"}
-Analyze five coconut opportunities in Srikakulam with current sources, financial scenarios, SWOT and roadmap -> {"route":"planned","agents":["market","finance","strategy","opportunity"],"intent":"research","request":"Compare coconut opportunities in Srikakulam using current sources, financial scenarios, SWOT and roadmap","search_queries":["Srikakulam coconut processing market demand buyers","Andhra Pradesh coconut processing equipment costs schemes"],"rag_mode":"hybrid","rag_query":"business feasibility SWOT and implementation roadmap"}
+Use your playbooks to improve retention -> {"route":"agent","agents":["strategy"],"rag_mode":"vector","rag_query":"customer retention strategies"}
+Analyze five coconut opportunities in Srikakulam with current sources, financial scenarios, SWOT and roadmap -> {"route":"planned","agents":["market","finance","strategy","opportunity"],"intent":"research","request":"Compare coconut opportunities in Srikakulam using current sources, financial scenarios, SWOT and roadmap","search_queries":["Srikakulam coconut processing market demand buyers","Andhra Pradesh coconut processing equipment costs schemes"],"rag_mode":"vector","rag_query":"business feasibility SWOT and implementation roadmap"}
 After the previous five-opportunity analysis, "What are the major limitations in coconut business?" -> {"route":"direct","agents":[],"intent":"followup","request":"Explain major limitations of coconut business"}. General risks do not require fresh market research.
 Never include a response/answer field. Only return the decision JSON.
 """
@@ -220,6 +220,10 @@ async def route(state: dict[str, Any]) -> dict[str, Any]:
     attached = bool(state.get("document") or state.get("private_documents"))
     task_data = {"task_context": task.dump(), "source_policy": policy.dump()}
     def finish(d: Decision, method: str):
+        if "strategy" in d.agents and not policy.mode:
+            # Automatic requests must not use the optional local indexes.
+            iterative = d.rag_mode in ("agentic_hybrid", "agentic_hybrid_graph", "agentic_vector")
+            d.rag_mode = "agentic_vector" if iterative and settings.rag_agentic_enabled and settings.rag_agentic_max_iterations > 1 else "vector"
         if telemetry is not None:
             telemetry.routing_method = method
         updated = merge_memory(memory, d.memory_update)

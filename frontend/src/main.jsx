@@ -110,6 +110,7 @@ function App() {
     const [retrievals, setRetrievals] = useState([]);
     const [liveSources, setLiveSources] = useState([]);
     const [streamText, setStreamText] = useState('');
+    const [streamKind, setStreamKind] = useState('draft');
 
     const abort = useRef(null);
     const end = useRef(null);
@@ -475,7 +476,7 @@ function App() {
         const timeout = setTimeout(() => {
             timedOut = true;
             controller.abort();
-        }, 630000);
+        }, 930000);
 
         try {
             const attachments = [];
@@ -555,6 +556,7 @@ function App() {
             let buffer = '';
             let finished = false;
             let streamedSoFar = '';
+            const deliveredSections = new Set();
             let collectedSources = [];
 
             function handleEvent(eventName, data) {
@@ -630,7 +632,18 @@ function App() {
                     return;
                 }
 
+                if (eventName === 'section') {
+                    if (typeof data.text === 'string' && !deliveredSections.has(data.id)) {
+                        deliveredSections.add(data.id);
+                        setStreamKind('sections');
+                        streamedSoFar += (streamedSoFar ? '\n\n' : '') + (data.with_references || data.text);
+                        setStreamText(streamedSoFar);
+                    }
+                    return;
+                }
+
                 if (eventName === 'token') {
+                    setStreamKind('draft');
                     if (typeof data.delta === 'string' && data.delta) {
                         streamedSoFar += data.delta;
                         setStreamText(streamedSoFar);
@@ -670,6 +683,8 @@ function App() {
                                 review_status: data.review_status,
                                 quality_status: data.quality_status,
                                 quality_errors: data.quality_errors,
+                                sections: data.sections,
+                                first_section_ms: data.first_section_ms,
                                 corrections: data.corrections,
                                 intent: data.intent,
                                 selected_agents: data.selected_agents,
@@ -1071,6 +1086,12 @@ function App() {
                                                     <span className="badge">{message.metadata.routing_method}</span>
                                                 )}
                                                 {message.metadata.quality_status && <span className="badge">Quality: {message.metadata.quality_status.replace(/_/g, " ")}</span>}
+                                                {message.metadata.quality_errors?.length > 0 && (
+                                                    <details className="source-method">
+                                                        <summary>Quality limitations</summary>
+                                                        <ul>{message.metadata.quality_errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+                                                    </details>
+                                                )}
                                                 {message.metadata.rag_strategy && (
                                                     <span className="badge">
                                                         {message.metadata.rag_strategy.replace(/_/g, ' ')}
@@ -1160,15 +1181,13 @@ function App() {
                             )}
                             {streamText && (
                                 <article className="assistant streaming">
-                                    <small>Mastermind · Generating draft...</small>
+                                    <small>Mastermind · {streamKind === 'sections' ? 'Assessed sections · more analysis in progress' : 'Generating draft · review pending'}</small>
                                     <div className="markdown" style={{ whiteSpace: 'normal' }}>
                                         <ReactMarkdown
                                             remarkPlugins={[remarkGfm]}
                                             disallowedElements={['img']}
                                             components={{
-                                                a: ({ node, ...props }) => (
-                                                    <a {...props} target="_blank" rel="noopener noreferrer" />
-                                                ),
+                                                a: ({ children }) => <span>{children}</span>,
                                                 table: ({ node, ...props }) => (
                                                     <div className="table-wrapper"><table {...props} /></div>
                                                 )
@@ -1232,14 +1251,10 @@ function App() {
                     <label className="file-option">Sources
                         <select aria-label="Source mode" value={sourceMode} disabled={locked} onChange={e => setSourceMode(e.target.value)}>
                             <option value="auto">Automatic</option>
-                            <option value="knowledge">Knowledge base only</option>
-                            <option value="vector">Pinecone only</option>
-                            <option value="hybrid">Hybrid RAG only</option>
-                            <option value="graph">Graph RAG only</option>
-                            <option value="agentic">Agentic RAG only</option>
-                            <option value="web">Web only</option>
-                            <option value="document">Uploaded files only</option>
-                            <option value="none">No external retrieval</option>
+                            <option value="knowledge">Knowledge Base (Pinecone only)</option>
+                            <option value="web">Web Search only</option>
+                            <option value="document">Uploaded Documents only</option>
+                            <option value="none">Direct Chat</option>
                         </select>
                     </label>
                     <textarea

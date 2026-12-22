@@ -161,7 +161,7 @@ def _extract_sources(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ============================================================
 
 async def quick_answer(state: dict[str, Any]) -> dict[str, Any]:
-    stream_tokens = bool(state.get("stream_tokens", False))
+    stream_tokens = bool(state.get("stream_tokens") and get_settings().stream_direct_drafts)
     if state.get("route") == "fallback":
         # Do not ask a failing model to invent an unresearched answer.
         answer = " ".join(state.get("errors") or ["I couldn't complete routing. No research or retrieval was performed. Please retry."])
@@ -284,7 +284,17 @@ async def worker(task: dict[str, Any], state: dict[str, Any], prior: list[dict[s
     try:
         if agent == "market":
             await emit_event("retrieval", {"type": "web", "agent": agent, "status": "started", "query": query[:140]})
-            items = await ResearchService().search(query)
+            settings = get_settings()
+            if settings.adaptive_retrieval_enabled:
+                from backend.app.reliability.retrieval import retrieve
+                memory=state.get("business_memory") or {}
+                loc=str(memory.get("location") or "")[:100]
+                items, recovery = await retrieve(query, state["question"], "web", ResearchService().search,
+                    location=loc,limit=settings.web_search_max_results,max_attempts=settings.retrieval_max_attempts)
+                rag_meta={"web_retrieval":recovery}
+                log.info("retrieval.recovery source=web attempts=%s weak=%s", recovery["queries"],recovery["weak"])
+            else:
+                items = await ResearchService().search(query)
             await emit_event(
                 "retrieval",
                 {
@@ -306,18 +316,41 @@ async def worker(task: dict[str, Any], state: dict[str, Any], prior: list[dict[s
                 items = await rag_service.search(query)
                 rag_meta = {"strategy": "hybrid", "iterations": 1}
             else:
-                adaptive = await rag_service.search_adaptive(query, complexity=complexity, requested_mode=(state.get("decision") or {}).get("rag_mode") or "hybrid")
-                explicit_mode = (state.get("source_policy") or {}).get("mode")
-                if explicit_mode and adaptive["strategy"] != explicit_mode:
-                    raise RuntimeError("Requested retrieval mode unavailable")
-                items = adaptive["items"]
-                rag_meta = {
-                    "strategy": adaptive["strategy"],
-                    "iterations": adaptive["iterations"],
-                    "graph_hits": adaptive["graph_hits"],
-                    "reason": adaptive["reason"],
-                    "errors": adaptive.get("errors", []),
-                }
+                settings=get_settings()
+                mode=(state.get("decision") or {}).get("rag_mode") or "vector"
+                explicit_mode=(state.get("source_policy") or {}).get("mode")
+                if settings.adaptive_retrieval_enabled and mode == "vector":
+                    from backend.app.reliability.retrieval import retrieve, relevant_concepts
+                    modes=[]
+                    async def fetch(q):
+                        r=await rag_service.search_adaptive(q,complexity=complexity,requested_mode=mode,limit=max(settings.rag_top_k,settings.retrieval_candidate_k))
+                        if explicit_mode and r["strategy"] != explicit_mode:
+                            raise RuntimeError("Requested retrieval mode unavailable")
+                        modes.append(r)
+                        return r["items"]
+                    items,recovery=await retrieve(query,state["question"],"kb",fetch,limit=settings.rag_top_k,
+                        max_attempts=settings.retrieval_max_attempts,
+                        min_attempts=2 if complexity=="complex" and len(relevant_concepts(state["question"]))>1 else 1)
+                    if not modes and not items:
+                        raise RuntimeError("Pinecone retrieval unavailable.")
+                    rag_meta={"strategy":"vector","iterations":recovery["queries"],"graph_hits":0,
+                              "reason":"Pinecone candidate ranking and bounded related search","errors":recovery["errors"],"weak":recovery["weak"]}
+                    log.info("retrieval.recovery source=pinecone attempts=%s weak=%s", recovery["queries"],recovery["weak"])
+                else:
+                    adaptive = await rag_service.search_adaptive(query, complexity=complexity, requested_mode=mode)
+                    if explicit_mode and adaptive["strategy"] != explicit_mode:
+                        raise RuntimeError("Requested retrieval mode unavailable")
+                    items = adaptive["items"]
+                    if settings.adaptive_retrieval_enabled and mode=="agentic_vector":
+                        from backend.app.reliability.retrieval import rank_candidates,relevant_concepts
+                        items=rank_candidates(query,items,settings.rag_top_k,concepts=relevant_concepts(state["question"]))
+                    rag_meta = {
+                        "strategy": adaptive["strategy"],
+                        "iterations": adaptive["iterations"],
+                        "graph_hits": adaptive["graph_hits"],
+                        "reason": adaptive["reason"],
+                        "errors": adaptive.get("errors", []),
+                    }
             await emit_event(
                 "retrieval",
                 {
@@ -338,16 +371,11 @@ async def worker(task: dict[str, Any], state: dict[str, Any], prior: list[dict[s
                 inputs = FinancialInputs.model_validate(state["financial_inputs"])
                 items = [{"calculation": calculate(inputs), "source_type": "finance"}]
             else:
-                items = [
-                    {
-                        "text": (
-                            "Confirmed financial inputs are not available. Provide a practical financial planning "
-                            "framework and list required inputs (selling price, variable cost, monthly fixed costs, "
-                            "expected monthly sales, initial investment). Do not invent figures."
-                        ),
-                        "source_type": "finance",
-                    }
-                ]
+                from backend.app.reliability.financial_reasoning import calculate_from_chat
+                computed=await calculate_from_chat(state["question"],ask,dynamic=get_settings().finance_dynamic_enabled)
+                items=[{"calculation":computed,"source_type":"finance",
+                        "text":"Natural-language calculations: user-provided inputs, Python arithmetic; see explicit missing inputs."}]
+                log.info("finance.tools completed=%d missing=%d",len(computed["results"]),len(computed["missing"]))
 
         elif agent == "document":
             from backend.app.services.private_documents import document_rows, retrieve
@@ -598,6 +626,16 @@ def compact(findings: list[dict[str, Any]], budget: int | None = None) -> str:
 async def synthesis_agent(state: dict[str, Any]) -> dict[str, Any]:
     settings = get_settings()
     complexity = state.get("complexity", "moderate")
+    if settings.adaptive_sections_enabled and complexity == "complex" and not state.get("critique"):
+        if settings.claim_aware_enabled:
+            from backend.app.reliability.claim_synthesis import synthesize
+            return await synthesize(state,settings,ask,_extract_sources)
+        from backend.app.reliability.synthesis import adaptive_synthesis
+        return await adaptive_synthesis(state, settings, ask, _extract_sources)
+    selected = set((state.get("decision") or {}).get("agents", ()))
+    if settings.claim_aware_enabled and not state.get("critique") and selected in ({"market"},{"strategy"}):
+        from backend.app.reliability.claim_synthesis import synthesize
+        return await synthesize(state,settings,ask,_extract_sources)
     started = time.perf_counter()
     telemetry = get_telemetry()
     findings = state.get("findings", [])
@@ -613,13 +651,16 @@ async def synthesis_agent(state: dict[str, Any]) -> dict[str, Any]:
         answer = "I cannot answer from the requested sources: " + " ".join(errors) + " Please retry or choose another permitted source."
         return {"draft":answer, "final_answer":answer, "verified":False, "sources":[], "evidence_records":rows,
                 "quality_errors":errors, "quality_status":"source_unavailable", "answer_truncated":False}
-    if selected == {"finance"} and state.get("financial_inputs"):
-        calculated = next((r for r in rows if r.get("calculation") is not None), None)
+    if selected == {"finance"}:
+        calculated = next((r for f in findings for r in f.get("items",[]) if r.get("calculation") is not None), None)
         if calculated:
             from backend.app.reliability.finance import format_calculation
             answer = format_calculation(calculated["calculation"])
+            toolkit=calculated["calculation"]
+            partial=bool(toolkit.get("toolkit") and (toolkit.get("missing") or not toolkit.get("results")))
             return {"draft":answer, "final_answer":answer, "verified":False, "sources":_extract_sources(findings),
-                    "evidence_records":rows, "quality_status":"calculation_only","answer_truncated":False}
+                    "evidence_records":rows, "quality_status":"calculation_partial" if partial else "calculation_only","quality_errors":toolkit.get("missing",[]) if partial else [],
+                    "answer_truncated":False}
     evidence = json.dumps(rows, ensure_ascii=False)
     private_docs = state.get("private_documents") or []
     doc_note = ""
@@ -633,9 +674,7 @@ async def synthesis_agent(state: dict[str, Any]) -> dict[str, Any]:
             + "Cite supplied file/location labels. Do not invent missing information. Extraction warnings: " + (warnings or "none reported") + "\n"
         )
     limit = output_budget(state, settings, repair=bool(state.get("critique")))
-    stream_tokens = (
-    bool(state.get("stream_tokens", False))
-    and not state.get("critique"))
+    stream_tokens = False
 
     prompt = (
         "Answer the user's request by synthesizing the evidence below into clear, actionable Markdown guidance.\n"
@@ -730,7 +769,7 @@ async def critic(state: dict[str, Any]) -> dict[str, Any]:
     return {
         "replan": False,
         "verified": False,
-        "final_answer": state["draft"],
+        "final_answer": state.get("draft", ""),
     }
 
 
@@ -741,8 +780,8 @@ async def relevance_check(state: dict[str, Any]) -> dict[str, Any]:
     policy = state.get("source_policy") or {}
     rows = state.get("evidence_records") or []
     strict = bool(policy.get("strict"))
-    if state.get("quality_status") == "calculation_only":
-        return {"review_status":"deterministic", "verified":False}
+    if state.get("quality_status") in ("calculation_only","calculation_partial"):
+        return {"review_status":"partial" if state.get("quality_status")=="calculation_partial" else "deterministic", "verified":False}
     if state.get("quality_status") == "source_unavailable":
         return {"review_status":"blocked", "verified":False}
     problems = source_errors(policy, rows)
@@ -754,8 +793,17 @@ async def relevance_check(state: dict[str, Any]) -> dict[str, Any]:
         problems.append("Answer truncated; complete the requested response within budget.")
     def reject(feedback):
         if state.get("corrections", 0) >= 1:
+            log.info("review.final_rejected route=%s", state.get("route"))
+            # Never retain a draft rejected for source policy or semantic integrity.
+            # Preserve permitted original excerpts so users still receive useful evidence.
+            if rows and not source_errors(policy, rows):
+                from backend.app.reliability.recovery import evidence_fallback
+                excerpt = evidence_fallback(rows, tuple({r["agent"] for r in rows}))
+                return {"review_status":"partial", "quality_status":"partial", "quality_errors":[feedback],
+                        "verified":False,"final_answer":render_citations(excerpt, rows)}
             return {"review_status":"failed", "quality_status":"rejected", "quality_errors":[feedback],
-                    "verified":False,"final_answer":"I could not produce a complete, sufficiently supported answer. Please retry or narrow the question.", "sources":[]}
+                    "verified":False,"final_answer":"I could not produce a sufficiently supported answer. The requested evidence or analysis is incomplete.", "sources":[]}
+        log.info("review.repair route=%s truncated=%s", state.get("route"), bool(state.get("answer_truncated")))
         return {"review_status":"revise", "quality_status":"repair", "quality_errors":[feedback], "critique":feedback[:400], "verified":False}
     if problems:
         return reject(" ".join(problems))

@@ -9,6 +9,7 @@ import time
 from backend.app.agents.router import route
 from backend.app.agents.graph import business_graph
 from backend.app.core.config import get_settings
+from backend.app.reliability.budget import bind_budget, reset_budget, budget_snapshot
 from backend.app.core.telemetry import RequestTelemetry, bind_telemetry, reset_telemetry
 from backend.app.services.rag import RAGService
 from backend.app.services.llm import close_ollama_client
@@ -59,7 +60,7 @@ async def retrieval():
 
 async def end_to_end():
     results=[]
-    for mode in ("vector","hybrid","graph","agentic"):
+    for mode in ("knowledge","vector","agentic"):
         q="What business opportunity screening criteria are discussed in the knowledge base?" if mode!="graph" else "What relationships connect CGTMSE and MSME in the knowledge graph?"
         try:
             start=time.perf_counter()
@@ -69,9 +70,40 @@ async def end_to_end():
         print(json.dumps(row,ensure_ascii=False),flush=True);results.append(row)
     return summarize(results)
 
+async def adaptive_evaluation():
+    """Live, costly acceptance case; reports honest partial/rejected outcomes, not mock scores."""
+    q = ("I run a coconut oil business in Srikakulam. Monthly revenue fell from INR 4.5 lakh to 2.8 lakh, "
+         "raw coconut costs are up 25%, stock turns slowly, customer retention is poor, and distributors pay late. "
+         "Fixed costs are INR 1.2 lakh and available working capital INR 3 lakh. Diagnose root causes, assess current "
+         "market conditions and competitors, apply business strategy frameworks, compare recovery options and build "
+         "realistic conditional financial scenarios and a 90-day plan. Cite evidence, distinguish assumptions from facts.")
+    tel=RequestTelemetry(); token=bind_telemetry(tel); start=time.perf_counter()
+    budget_token=bind_budget(get_settings())
+    try:
+        r=await asyncio.wait_for(business_graph.ainvoke({"question":q,"source_mode":"auto","request_deadline":time.monotonic()+get_settings().chat_request_timeout_seconds}),timeout=get_settings().chat_request_timeout_seconds)
+        types={x.get("type") for x in r.get("sources",[])}
+        expected={"market","strategy","finance"}
+        agents=set((r.get("decision") or {}).get("agents",[]))
+        statuses=[{"id":s["id"],"status":s["status"],"reason":s.get("reason")} for s in r.get("sections",[])]
+        answer=str(r.get("final_answer") or "")
+        arithmetic_pass="170,000" in answer and "37.7778" in answer
+        action_pass="**Proposed action:**" in answer
+        row={"useful_partial":r.get("quality_status")=="partial" and arithmetic_pass and action_pass,
+             "arithmetic_pass":arithmetic_pass,"action_pass":action_pass,"call_budget_used":budget_snapshot(),
+             "pass":arithmetic_pass and action_pass and expected<=agents and r.get("rag_strategy") in ("vector","agentic_vector") and {"web","knowledge_base"}<=types and r.get("quality_status")=="checks_passed" and bool(statuses),
+             "route":r.get("route"),"agents":sorted(agents),"rag_strategy":r.get("rag_strategy"),
+             "quality_status":r.get("quality_status"),"quality_errors":r.get("quality_errors",[]),"sections":statuses,
+             "first_section_ms":r.get("first_section_ms"),"ms":round((time.perf_counter()-start)*1000,2),
+             "timing":tel.summary(),"source_types":sorted(x for x in types if x),"answer":r.get("final_answer")}
+    except Exception as exc:
+        row={"pass":False,"error":type(exc).__name__,"ms":round((time.perf_counter()-start)*1000,2)}
+    finally: reset_telemetry(token); reset_budget(budget_token)
+    print(json.dumps(row,ensure_ascii=False),flush=True)
+    return summarize([row])
+
 async def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--suite",choices=("routing","retrieval","e2e","all"),default="routing")
+    p.add_argument("--suite",choices=("routing","retrieval","e2e","adaptive","all"),default="routing")
     p.add_argument("--router-model",help="Override router only for comparison")
     p.add_argument("--output",default="evaluation-report.json")
     args=p.parse_args()
@@ -80,7 +112,7 @@ async def main():
         get_settings.cache_clear()
     report={"router_model":get_settings().effective_router_model,"suite":args.suite}
     try:
-        for label,fn in (("routing",routing),("retrieval",retrieval),("e2e",end_to_end)):
+        for label,fn in (("routing",routing),("retrieval",retrieval),("e2e",end_to_end),("adaptive",adaptive_evaluation)):
             if args.suite in (label,"all"): report[label]=await fn()
     finally:
         await close_ollama_client();await close_research_client()

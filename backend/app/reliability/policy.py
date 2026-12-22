@@ -50,13 +50,15 @@ def source_policy(question: str, mode: str = "auto", full_document: bool = False
         if re.search(r"\b(?:pinecone|vector\s+(?:db|database|rag))\b", positive): rag_mode = "vector"
         if "graph rag" in positive: rag_mode = "graph"
         if "hybrid rag" in positive: rag_mode = "hybrid"
-        if "agentic rag" in positive: rag_mode = "agentic_hybrid"
+        if "agentic rag" in positive: rag_mode = "agentic_vector"
         if "graph" in positive and ("hybrid" in positive or "pinecone" in positive or "vector" in positive): rag_mode = "hybrid+graph"
         if "agentic" in positive and "graph" in positive: rag_mode = "agentic_hybrid_graph"
     natural_mode = rag_mode
     if mode in ("knowledge", "vector", "hybrid", "graph", "agentic"):
         required.add("strategy"); forbidden.update(("market", "document"))
-        rag_mode = {"knowledge": rag_mode, "vector":"vector", "hybrid":"hybrid", "graph":"graph", "agentic":"agentic_hybrid"}[mode]
+        rag_mode = {"knowledge": rag_mode or "vector", "vector":"vector", "hybrid":"hybrid", "graph":"graph", "agentic":"agentic_vector"}[mode]
+        if mode == "knowledge" and rag_mode not in ("vector", "agentic_vector"):
+            rag_mode = "vector"
     elif mode == "web":
         required.add("market"); forbidden.update(("strategy", "document"))
     elif mode == "document":
@@ -95,6 +97,12 @@ def capability_hints(task: str, state: dict[str, Any], policy: SourcePolicy) -> 
             hints.add("strategy")
         if re.search(r"\b(?:profitability|profit scenarios?|financial projections?|financial scenarios?|cash flow forecast)\b", q):
             hints.add("finance")
+    # Explicit arithmetic with business units should reach deterministic finance, even without external research.
+    if re.search(r"\b(?:calculate|compute|percentage change|how much (?:revenue|profit)|break.even)\b",q) and re.search(r"\d",q):
+        if re.search(r"\b(?:profit|revenue|return|price|cost|sales|margin|cash|interest|investment|units|break.even)\b",q):
+            hints.add("finance")
+    if len(hints & {"strategy","market","finance"})>=2 and re.search(r"\b(?:turnaround|roadmap|recovery plan|compare alternatives|alternative solutions)\b",q):
+        hints.add("opportunity")
     if "document" in hints and not state.get("financial_inputs") and not re.search(r"\b(?:calculate|compute)\b", q):
         hints.discard("finance")
     return hints.difference(policy.forbidden)

@@ -41,3 +41,7 @@ class BusinessState(TypedDict, total=False):
     answer_truncated: bool
     quality_errors: list[str]
     quality_status: str
+    sections: list[dict[str, Any]]
+    request_deadline: float
+    first_section_ms: float
+    section_pipeline_complete: bool

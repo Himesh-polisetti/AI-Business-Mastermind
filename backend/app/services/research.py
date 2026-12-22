@@ -13,6 +13,7 @@ import trafilatura
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from backend.app.core.cache import caches, make_cache_key
+from backend.app.reliability.budget import reserve
 from backend.app.core.config import get_settings
 from backend.app.core.telemetry import get_telemetry
 
@@ -87,6 +88,7 @@ class ResearchService:
                 telemetry.record_cache("web_search", False)
 
         started = time.perf_counter()
+        reserve("web")
         data = await self._post_tavily(query)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
 
@@ -123,7 +125,7 @@ class ResearchService:
                 cached=False,
                 count=len(items),
             )
-        log.info("tavily.search query=%r results=%d elapsed_ms=%.1f", query, len(items), elapsed_ms)
+        log.info("tavily.search results=%d elapsed_ms=%.1f", len(items), elapsed_ms)
 
         if s.cache_enabled and items:
             caches.web_search.set(cache_key, items)

@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from backend.app.core.cache import caches, make_cache_key
+from backend.app.reliability.budget import reserve
 from backend.app.core.config import get_settings
 from backend.app.core.telemetry import get_telemetry
 
@@ -174,7 +175,7 @@ class OllamaService:
             think=think,
             stream=False,
         )
-        if purpose in ("router", "relevance_check", "planner"):
+        if purpose in ("router", "relevance_check", "planner", "finance_plan", "claim_review"):
             payload["options"]["temperature"] = 0
         base = s.ollama_base_url.rstrip("/")
         sem = _get_semaphore(s.ollama_max_concurrency)
@@ -183,6 +184,7 @@ class OllamaService:
         try:
             started = time.perf_counter()
             async with sem:
+                reserve("llm")
                 response = await client.post(f"{base}/api/chat", json=payload)
                 response.raise_for_status()
                 data = response.json()
@@ -213,6 +215,7 @@ class OllamaService:
             try:
                 started = time.perf_counter()
                 async with sem:
+                    reserve("llm")
                     response = await client.post(
                         f"{base}/api/chat",
                         json={**payload, "model": fallback},
@@ -280,6 +283,7 @@ class OllamaService:
             started = time.perf_counter()
             try:
                 async with sem:
+                    reserve("llm")
                     async with client.stream("POST", f"{base}/api/chat", json=payload) as response:
                         response.raise_for_status()
                         async for line in response.aiter_lines():

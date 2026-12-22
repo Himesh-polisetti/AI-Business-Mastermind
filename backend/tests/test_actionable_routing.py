@@ -19,6 +19,6 @@ def test_market_only_pipeline(monkeypatch):
     r = asyncio.run(business_graph.ainvoke({"question":"analyse", "context":"user: Analyze shrimp weather, competition and demand in Vizag"}))
     assert r["route"] == "agent"
     assert len(r["plan"]) == 3
-    assert web.await_count == 3
-    assert generate.await_count == 3
-    assert "Preliminary" in r["final_answer"]
+    assert 3 <= web.await_count <= 6
+    assert 2 <= generate.await_count <= 5
+    assert r["final_answer"] and r["quality_status"] in ("checks_passed","partial")

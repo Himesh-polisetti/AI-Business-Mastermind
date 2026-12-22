@@ -2,28 +2,25 @@
 
 AI Business Mastermind is a local-first, multi-agent business intelligence assistant powered by **FastAPI**, **React + Vite**, **LangGraph**, **Ollama**, **Pinecone**, **SQLite FTS5 BM25 + Knowledge Graph**, **Tavily**, and **MySQL**.
 
-**Current release: v1.6.0 release candidate** — constrained routing, explicit source selection, structured evidence and bounded quality checks. See [v1.6 upgrade and testing guide](V1_6_UPGRADE.md) before running.
+**Current release: v2.0.0 release candidate** — claim-aware synthesis, adaptive retrieval, natural-language financial tool binding, safe custom formulas, bounded provider calls and progressive SSE. See [v2.0 upgrade and testing guide](V2_0_UPGRADE.md) before running.
 
-Existing installation? See [UPGRADE.md](UPGRADE.md) for safe migration and commands.
+Existing installation? Start with [V2_0_UPGRADE.md](V2_0_UPGRADE.md). Earlier upgrade files document historical releases only.
 
 ## Key Capabilities
 
 - **Email-verified signup:** Six-digit emailed verification code with expiry, resend cooldown and bounded attempts. User and session are created only after verification. SMTP is configurable; guest access and existing accounts are preserved. See [Email verification setup](docs/EMAIL_VERIFICATION.md).
 
 
-- **5 Specialist Agents:** Market (Tavily live research), Strategy (Hybrid/Graph/Agentic RAG), Finance (deterministic calculations), Document (private uploaded reports), and Opportunity (dependency-aware idea comparison).
+- **5 Specialist Agents:** Market (Tavily live research), Strategy (Pinecone dense/iterative RAG), Finance (structured tools, extracted user inputs and restricted Decimal expressions), Document (private uploaded reports), and Opportunity (dependency-aware idea comparison).
 - **Constrained Semantic Routing & Orchestration:** Every message goes to the semantic router, which selects direct conversation, clarification, web search, knowledge-base RAG, or specialist tasks. The same call extracts memory updates and chooses RAG mode. Python validates schema, explicit source constraints, capability hints, tool availability and execution limits. Independent research tasks remain bounded and parallel.
-- **Advanced RAG Pipeline (preserving your existing Pinecone index):**
-  - **Hybrid RAG:** Pinecone dense search + persistent SQLite FTS5 BM25 (`storage/rag_index.sqlite`) fused via weighted Reciprocal Rank Fusion (RRF), with automatic pure-Python BM25 fallback.
-  - **Graph RAG:** Lightweight SQLite entity-relationship graph with bounded BFS traversal and source page citations.
-  - **Selective Agentic RAG:** Iterative query refinement for complex multi-part questions with deterministic sufficiency checks and hard loop caps.
-  - **Strategy Selector:** Automatically chooses `hybrid`, `graph`, `hybrid+graph`, `agentic_hybrid`, or `agentic_hybrid_graph` per query.
+- **Pinecone-first RAG:** Automatic and Knowledge Base modes use the existing dense index; Automatic may select bounded iterative dense retrieval. Local BM25 and Graph RAG are retained for backward-compatible explicit API modes only, not normal routing.
+- **Adaptive synthesis:** Complex requests use a bounded section plan and claim-level checks. Unsupported facts are removed; conditional actions and deterministic calculations survive factual evidence gaps. Sections arrive through SSE as assessed, with explicit limitations.
 - **Private multi-format documents:** Upload up to four files at once (PDF, DOCX, XLSX, PPTX, CSV, JSON, TXT, Markdown, PNG, JPEG, WebP, BMP, TIFF). Extract text across the file, retrieve relevant chunks with page/row/slide references, and optionally request a bounded full summary. OCR and local vision support scanned pages and images.
 - **Project workspaces & editable chat titles:** Organize conversations into separate business projects, add project details, rename chats manually, move chats, and reuse or remove saved extracted documents. Guests remain supported without persistent chat or document storage.
-- **Real-Time SSE Streaming:** Buffered answer delivery after quality checks, live agent execution badges, retrieval progress indicators, collapsible Sources & Evidence drawer, and per-response timing summaries via `POST /api/v1/chat/stream` (plus backward-compatible `POST /api/v1/chat/ask`).
+- **Real-Time SSE Streaming:** Live draft tokens for direct chat and assessed-section delivery for complex reports, live agent execution badges, retrieval progress indicators, collapsible Sources & Evidence drawer, and per-response timing summaries via `POST /api/v1/chat/stream` (plus backward-compatible `POST /api/v1/chat/ask`).
 - **Performance & Reliability:** Pooled Ollama/Tavily HTTP clients, Ollama timing telemetry (`load_duration`, prompt/eval counts, model switches), bounded TTL LRU caches (embeddings, RAG, web search), configurable `OLLAMA_KEEP_ALIVE` and `OLLAMA_SINGLE_MODEL_MODE`, MySQL connection pooling, structured logging with secret redaction, security headers, CORS, and strictly opt-in LangSmith tracing.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the updated architecture diagram and trust boundaries.
+See [docs/V2_ARCHITECTURE.md](docs/V2_ARCHITECTURE.md) for v2.0 execution, source constraints, tradeoffs and release gates.
 
 ## Routing and evaluation
 
@@ -74,9 +71,9 @@ For a new database, run `scripts/create_database.sql`. For an existing database,
 python -m scripts.init_db
 ```
 
-### 3. Build Local BM25 & Knowledge Graph Indexes (Read-Only)
+### 3. Optional: Build Local BM25 & Knowledge Graph Indexes (Read-Only)
 
-This reads your existing PDFs in `knowledge_base/` without modifying PDFs or touching Pinecone. Skip this if your existing local indexes are already available. The source archive does not include your private PDFs or local index.
+Not required for Automatic, Knowledge Base, or Agentic Vector modes. Only for explicit legacy local hybrid/graph modes. This reads your existing PDFs in `knowledge_base/` without modifying PDFs or touching Pinecone. Skip this if your existing local indexes are already available. The source archive does not include your private PDFs or local index.
 
 ```powershell
 python -m scripts.build_rag_indexes --max-pages 60
@@ -136,11 +133,3 @@ python -m evaluations.run
 cd frontend
 npm run build
 ```
-
-## Notes & Privacy
-
-- LangSmith tracing stays **disabled** unless both `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` are set.
-- Do not commit `.env`, API keys, private uploaded reports or local databases. Project documents are stored as extracted text in MySQL, not uploaded to shared Pinecone; the original binary is not retained.
-- Private-document graph requests disable LangSmith tracing. Keep tracing disabled for confidential sessions and do not include confidential information in live web-research questions; Tavily receives market search queries.
-- Local prototype, not production-hardened: validate authentication, abuse controls, storage limits, transport encryption and backup policy before public deployment.
-- Financial calculations require user-supplied confirmed inputs; recommendations are not guarantees of profitability.

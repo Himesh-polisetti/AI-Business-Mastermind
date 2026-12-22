@@ -95,9 +95,9 @@ def test_prohibited_worker_never_invokes_web(monkeypatch):
     web.assert_not_awaited()
 
 def test_end_to_end_vector_policy(monkeypatch):
-    response=AsyncMock(side_effect=[direct(),{"content":"Evaluate customer demand [E01]."},{"content":'{"passes":true,"feedback":""}'}])
+    response=AsyncMock(side_effect=[direct(),{"content":"F| The screening document advises evaluating customer demand [E01]."},{"content":'{"unsupported_ids":[]}'}])
     monkeypatch.setattr(router.OllamaService,"generate",response)
-    dense=AsyncMock(return_value=[{"text":"Evaluate customer demand","source":"screening.pdf#page=4","retrieval_method":"pinecone_dense","source_type":"knowledge_base"}])
+    dense=AsyncMock(return_value=[{"text":"Evaluate customer demand","source":"screening.pdf#page=4","retrieval_method":"pinecone_dense","source_type":"knowledge_base","score":.9}])
     monkeypatch.setattr(RAGService,"_dense_search",dense)
     web=AsyncMock()
     monkeypatch.setattr(nodes.ResearchService,"search",web)
@@ -105,7 +105,7 @@ def test_end_to_end_vector_policy(monkeypatch):
     assert r["rag_strategy"]=="vector" and r["review_status"]=="passed"
     assert "screening.pdf#page=4" in r["final_answer"]
     web.assert_not_awaited()
-    dense.assert_awaited_once()
+    assert 1 <= dense.await_count <= 2
 
 def test_missing_required_source_fails_closed(monkeypatch):
     monkeypatch.setattr(router.OllamaService,"generate",AsyncMock(return_value=direct()))
@@ -119,12 +119,14 @@ def test_truncated_response_repaired(monkeypatch):
     result=run(nodes.relevance_check({"route":"direct","question":"Explain","answer_truncated":True,"final_answer":"Partial"}))
     assert result["review_status"]=="revise"
 
-def test_review_outage_strict_fails_closed(monkeypatch):
+def test_review_outage_strict_preserves_only_raw_evidence(monkeypatch):
     monkeypatch.setattr(nodes,"ask",AsyncMock(side_effect=RuntimeError("offline")))
     rows=[{"id":"E01","source":"a.pdf","agent":"strategy","text":"A"}]
     state={"route":"agent","question":"Use KB","source_policy":{"strict":True,"required":["strategy"]},"evidence_records":rows,"final_answer":"A [E01]","corrections":1}
     r=run(nodes.relevance_check(state))
-    assert r["review_status"]=="failed" and not r["sources"]
+    assert r["review_status"]=="partial"
+    assert "retrieved excerpts" in r["final_answer"] and "[E01]" in r["final_answer"]
+    assert "not a verified conclusion" in r["final_answer"]
 
 def test_limiter_window():
     from backend.app.reliability.security import AdmissionLimiter

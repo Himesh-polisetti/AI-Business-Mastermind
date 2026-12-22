@@ -10,6 +10,7 @@ import hmac
 import json
 import logging
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -20,6 +21,7 @@ from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.agents.graph import business_graph
+from backend.app.reliability.budget import bind_budget, reset_budget, budget_snapshot
 from backend.app.analytics import FinancialInputs
 from backend.app.core.config import get_settings
 from backend.app.core.telemetry import (
@@ -575,9 +577,14 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
         nonlocal cid
         telemetry = RequestTelemetry()
         tel_token = bind_telemetry(telemetry)
+        budget_token = bind_budget(settings, time.monotonic()+timeout_s)
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
 
+        committed_sections: list[dict[str, Any]] = []
+
         async def emit(event_name: str, payload: dict[str, Any]) -> None:
+            if event_name == "section":
+                committed_sections.append(payload)
             await queue.put((event_name, payload))
 
         em_token = bind_emitter(emit)
@@ -595,7 +602,9 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
             "errors": [],
             "replans": 0,
             "financial_inputs": p.financial_inputs.model_dump() if p.financial_inputs else None,
+            # Run the same adaptive path for both SSE and legacy NDJSON.
             "stream_tokens": use_sse,
+            "request_deadline": time.monotonic() + timeout_s,
         }
 
         def encode(event_name: str, data: dict[str, Any]) -> str:
@@ -646,6 +655,15 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                     break
                 event_name, payload = item
                 if event_name == "__exc__":
+                    if isinstance(payload["exc"], TimeoutError) and committed_sections:
+                        # Preserve already assessed sections even if the global deadline expires.
+                        answer = "\n\n".join(s.get("with_references", s["text"]) for s in committed_sections)
+                        answer += "\n\n**Limitations:** The request deadline was reached; remaining sections were not completed."
+                        state.update(final_answer=answer, quality_status="partial", review_status="partial",
+                                     quality_errors=["Request deadline reached after assessed sections."],
+                                     sections=[{"id":s["id"],"status":s["status"]} for s in committed_sections])
+                        log.warning("chat.partial_timeout trace=%s sections=%d", telemetry.trace_id, len(committed_sections))
+                        break
                     raise payload["exc"]
                 # Forward detailed events in SSE; keep NDJSON lean & backward-compatible.
                 if use_sse:
@@ -661,6 +679,7 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                 return
 
             timing = telemetry.summary()
+            timing["call_budget_used"] = budget_snapshot()
             sources = state.get("sources") or []
             meta = {
                 "route": state.get("route"),
@@ -672,6 +691,8 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                 "corrections": state.get("corrections", 0),
                 "quality_status": state.get("quality_status"),
                 "quality_errors": state.get("quality_errors", []),
+                "sections": [{k:s.get(k) for k in ("id","title","status","reason")} for s in state.get("sections", [])],
+                "first_section_ms": state.get("first_section_ms"),
                 "source_policy": state.get("source_policy", {}),
                 "rag_strategy": state.get("rag_strategy"),
                 "rag_iterations": state.get("rag_iterations", 0),
@@ -729,6 +750,8 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                 "corrections": state.get("corrections", 0),
                 "quality_status": state.get("quality_status"),
                 "quality_errors": state.get("quality_errors", []),
+                "sections": [{k:s.get(k) for k in ("id","title","status","reason")} for s in state.get("sections", [])],
+                "first_section_ms": state.get("first_section_ms"),
                 "source_policy": state.get("source_policy", {}),
                 "rag_strategy": state.get("rag_strategy"),
                 "rag_iterations": state.get("rag_iterations", 0),
@@ -753,6 +776,7 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                 await asyncio.gather(task, return_exceptions=True)
             reset_emitter(em_token)
             reset_telemetry(tel_token)
+            reset_budget(budget_token)
 
     media_type = "text/event-stream" if use_sse else "application/x-ndjson"
     headers = {

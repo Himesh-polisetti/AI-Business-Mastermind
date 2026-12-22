@@ -16,6 +16,7 @@ from pinecone import Pinecone
 from pypdf import PdfReader
 
 from backend.app.core.cache import caches, make_cache_key
+from backend.app.reliability.budget import reserve
 from backend.app.core.config import get_settings
 from backend.app.core.telemetry import get_telemetry
 from backend.app.services.bm25 import BM25IndexStore, bm25_rank_texts, tokenize
@@ -227,6 +228,7 @@ class RAGService:
         return {"source": source, "chunks_ingested": len(records), "collection": self.collection}
 
     async def _dense_search(self, query: str, top_k: int) -> list[dict[str, Any]]:
+        reserve("pinecone")
         telemetry = get_telemetry()
         min_score = float(self._setting("rag_min_score", 0.28))
         vector = (await OllamaService().embed([query]))[0]
@@ -420,7 +422,7 @@ class RAGService:
             if telemetry is not None:
                 telemetry.record_cache("rag", False)
 
-        if requested_mode == "vector":
+        if selection.strategy == "vector":
             items = await self._dense_search(query, top_k)
             return {"items":items, "strategy":"vector", "reason":selection.reason, "iterations":1,
                     "queries":[query], "graph_hits":0, "elapsed_ms":round((time.perf_counter()-started)*1000,2), "errors":[]}
@@ -453,14 +455,18 @@ class RAGService:
             graph_count = _append_unique(graph_hits)
 
         # Run Hybrid RAG (and selective Agentic refinement loop if justified).
-        if selection.use_hybrid:
+        if selection.use_hybrid or selection.strategy == "agentic_vector":
             while iterations < max_iterations:
                 if current_query.lower() in {q.lower() for q in queries_run}:
                     break
                 queries_run.append(current_query)
                 iterations += 1
                 try:
-                    batch, meta = await self._hybrid_once(current_query, top_k)
+                    if selection.strategy == "agentic_vector":
+                        batch = await self._dense_search(current_query, top_k)
+                        meta = {}
+                    else:
+                        batch, meta = await self._hybrid_once(current_query, top_k)
                     if meta.get("dense_error"):
                         errors.append(f"Dense vector search degraded: {meta['dense_error']}")
                     _append_unique(batch)
