@@ -1,0 +1,5 @@
+# Pinecone migration
+
+Create a dense serverless index with cosine similarity and 768 dimensions for nomic-embed-text (verify the actual embedding dimension if you change models). Use a region offered by your plan. Copy the three PINECONE settings from .env.example into your existing .env. Remove old QDRANT settings. Install requirements again. Run python -m scripts.seed_knowledge to re-embed starter documents; re-ingest any additional original public knowledge files. Existing Qdrant vectors are not copied. Private report analysis still does not upload documents to the vector database. Pinecone receives shared knowledge text and vectors, and query vectors; use only appropriate data. Keep the API key server-side. No Docker service is needed for Pinecone. Do not delete your old Qdrant volume until migration is verified. Remove obsolete docker-compose.yml and test_qdrant.py from your existing checkout manually.
+
+Migration validation: syntax compilation and mocked service tests only; live Pinecone/Ollama and full integration require local credentials and dependencies.
