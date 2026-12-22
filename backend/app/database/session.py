@@ -8,6 +8,14 @@ from backend.app.core.config import get_settings
 
 settings = get_settings()
 
+query = {"charset": "utf8mb4"}
+
+if settings.mysql_ssl:
+    query.update({
+        "ssl_verify_cert": "true",
+        "ssl_verify_identity": "true",
+    })
+
 DATABASE_URL = URL.create(
     drivername="mysql+pymysql",
     username=settings.mysql_user,
@@ -15,14 +23,14 @@ DATABASE_URL = URL.create(
     host=settings.mysql_host,
     port=settings.mysql_port,
     database=settings.mysql_database,
-    query={"charset": "utf8mb4"},
+    query=query,
 )
 
 
 @lru_cache
 def get_engine() -> Engine:
-    """Create the MySQL engine lazily with bounded pooling and pre-ping health checks."""
     s = get_settings()
+
     return create_engine(
         DATABASE_URL,
         pool_pre_ping=True,
@@ -35,7 +43,9 @@ def get_engine() -> Engine:
 
 @lru_cache
 def get_session_factory():
-    """Return the cached SQLAlchemy session factory."""
     return sessionmaker(
-        bind=get_engine(), autoflush=False, autocommit=False, expire_on_commit=False
+        bind=get_engine(),
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
     )

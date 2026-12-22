@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     mysql_user: str = "root"
     mysql_password: str = ""
     mysql_database: str = "ai_business_mastermind"
+    mysql_ssl: bool = False
     db_pool_size: int = Field(default=5, ge=1, le=50)
     db_max_overflow: int = Field(default=10, ge=0, le=50)
     db_pool_timeout: int = Field(default=30, ge=5, le=120)
