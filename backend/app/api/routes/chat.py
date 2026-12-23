@@ -497,7 +497,7 @@ def _format_ndjson(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False) + "\n"
 
 
-def _build_context(uid: str | None, cid: str | None, p: Query) -> str:
+def _build_context(uid: str | None, cid: str | None, p: Query, user_turns: list[str] | None = None) -> str:
     """Bounded recent dialogue; preserve the assistant's most recent follow-up question."""
     def format_turn(role: str, content: str) -> str:
         flat = " ".join((content or "").split())
@@ -506,11 +506,14 @@ def _build_context(uid: str | None, cid: str | None, p: Query) -> str:
         return f"{role}: {snippet}"
     if uid and cid:
         with get_session_factory()() as db:
-            turns = [(m.role, m.content) for m in owned(db, uid, cid).messages[-10:]]
+            turns = [(m.role, m.content) for m in owned(db, uid, cid).messages[-20:]]
     elif not uid:
-        turns = [(m.role, m.content) for m in p.history[-10:]]
+        turns = [(m.role, m.content) for m in p.history[-12:]]
     else:
         turns = []
+    if user_turns is not None:
+        user_turns.extend(content[:12000] for role,content in turns if role=="user" and content)
+    turns=turns[-10:]
     # Preserve complete role-labelled turns rather than cutting through their boundaries.
     kept: list[str] = []
     budget = 3200
@@ -530,7 +533,8 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
     cid = p.conversation_id
     if cid and not uid:
         raise HTTPException(401, "Sign in required")
-    context = _build_context(uid, cid, p)
+    user_turns: list[str] = []
+    context = _build_context(uid, cid, p, user_turns)
     # Guest memory is browser-local; signed-in memory comes only from the owned chat.
     business_memory = p.business_memory.model_dump(exclude_none=True) if not uid else {}
     project_context: dict[str, str] = {}
@@ -592,6 +596,7 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
             "question": p.question,
             "source_mode": p.source_mode,
             "context": context,
+            "user_turns": user_turns,
             "business_memory": business_memory,
             "project_context": project_context,
             "document": "Private uploaded document(s) available" if documents else None,
@@ -768,7 +773,7 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
             raise
         except Exception:
             log.exception("chat.execution_failed trace=%s", telemetry.trace_id)
-            err_msg = "Analysis failed. Check Ollama and backend logs."
+            err_msg = "Analysis failed. Check the configured model provider and backend logs."
             yield _format_sse("error", {"error": err_msg}) if use_sse else _format_ndjson({"error": err_msg})
         finally:
             if not task.done():

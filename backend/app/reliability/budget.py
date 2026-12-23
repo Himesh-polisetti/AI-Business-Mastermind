@@ -38,3 +38,8 @@ def reserve(kind):
 def budget_snapshot():
     b = _current.get()
     return dict(b.used) if b else {}
+
+
+def remaining_calls(kind):
+    b = _current.get()
+    return max(0, b.limits.get(kind, 0)-b.used.get(kind, 0)) if b else None

@@ -20,6 +20,20 @@ def test_relevance_rejects_old_task(monkeypatch):
 
 
 def test_review_failure_is_not_verified(monkeypatch):
-    monkeypatch.setattr(nodes, 'ask', AsyncMock(side_effect=RuntimeError('offline')))
-    result = asyncio.run(nodes.relevance_check({'question':'risks','route':'direct'}))
+    ask=AsyncMock(side_effect=RuntimeError('offline'))
+    monkeypatch.setattr(nodes, 'ask', ask)
+    # A real candidate must exist to reach the semantic reviewer.
+    result = asyncio.run(nodes.relevance_check({'question':'risks','route':'direct',
+                           'final_answer':'Potential risks include supplier delays.'}))
     assert result == {'review_status':'unavailable','verified':False}
+    ask.assert_awaited_once()
+
+
+def test_empty_answer_requests_repair_before_review(monkeypatch):
+    ask=AsyncMock(side_effect=AssertionError('Empty answer should be caught before LLM review.'))
+    monkeypatch.setattr(nodes, 'ask', ask)
+    result=asyncio.run(nodes.relevance_check({'question':'risks','route':'direct','final_answer':''}))
+    assert result['review_status']=='revise'
+    assert result['verified'] is False
+    assert any('Empty answer' in error for error in result['quality_errors'])
+    ask.assert_not_awaited()

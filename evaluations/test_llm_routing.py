@@ -19,8 +19,8 @@ class RoutingContract(unittest.TestCase):
         self.assertEqual(mock.await_count, 1)
         return result, mock.await_args.kwargs, json.loads(mock.await_args.args[0][1]["content"])
 
-    def test_every_message_uses_llm(self):
-        for q in ("hello", "what is SWOT analysis", "can you help me start a bussiness",
+    def test_unclassified_messages_use_llm(self):
+        for q in ("can you help me start a bussiness",
                   "budget is 50000 and skills were i can cook", "a question with no old keywords"):
             with self.subTest(q=q):
                 r, _, prompt = self.run_route({"question":q}, reply())
@@ -28,6 +28,16 @@ class RoutingContract(unittest.TestCase):
                 self.assertEqual(r["routing_method"], "llm")
                 self.assertEqual(prompt["latest"], q)
                 self.assertEqual(r["decision"]["agents"], [])
+
+    def test_deterministic_routes_skip_router(self):
+        for q in ("hello", "what is SWOT analysis"):
+            with self.subTest(q=q):
+                mock = AsyncMock(side_effect=AssertionError("Unexpected LLM call"))
+                with patch.object(router.OllamaService, "generate", mock):
+                    r = asyncio.run(router.route({"question": q}))
+                self.assertEqual(mock.await_count, 0)
+                self.assertEqual(r["route"], "direct")
+                self.assertEqual(r["routing_method"], "deterministic_direct")
 
     def test_llm_selection_not_keyword_restricted(self):
         r, _, _ = self.run_route({"question":"Where can I get what we discussed?"},
@@ -106,7 +116,7 @@ class RoutingContract(unittest.TestCase):
         self.assertEqual(r["route"], "direct")
 
     def test_compact_schema_and_no_answer_from_router(self):
-        r, kwargs, _ = self.run_route({"question":"hello"}, reply())
+        r, kwargs, _ = self.run_route({"question":"a question with no old keywords"}, reply())
         schema = kwargs["schema"]
         self.assertNotIn("$defs", schema)
         self.assertNotIn("response", schema["properties"])

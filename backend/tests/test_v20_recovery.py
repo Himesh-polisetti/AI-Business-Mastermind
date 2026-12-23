@@ -134,7 +134,7 @@ def test_explicit_pinecone_only_never_substitutes_missing_evidence():
 
 def test_mixed_end_to_end_revenue_and_strategy(monkeypatch):
     from backend.app.core.config import get_settings
-    settings=get_settings().model_copy(update={"claim_aware_enabled":True,"adaptive_retrieval_enabled":True})
+    settings=get_settings().model_copy(update={"unified_synthesis_enabled":False,"claim_aware_enabled":True,"adaptive_retrieval_enabled":True})
     monkeypatch.setattr(nodes,"get_settings",lambda:settings)
     d={"route":"planned","agents":["market","strategy","finance","opportunity"],"rag_mode":"vector","intent":"research"}
     monkeypatch.setattr(router.OllamaService,"generate",AsyncMock(return_value={"content":json.dumps(d)}))

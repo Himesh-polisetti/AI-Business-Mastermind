@@ -142,7 +142,7 @@ def test_knowledge_policy_vector_and_legacy_explicit():
 def test_live_graph_mock_end_to_end_both_sources(monkeypatch):
     # Historical compatibility path: v2 default is tested separately.
     from backend.app.core.config import get_settings
-    settings=get_settings().model_copy(update={"claim_aware_enabled":False,"adaptive_retrieval_enabled":False})
+    settings=get_settings().model_copy(update={"unified_synthesis_enabled":False,"claim_aware_enabled":False,"adaptive_retrieval_enabled":False})
     monkeypatch.setattr(nodes,"get_settings",lambda:settings)
     decision={"route":"planned","agents":["market","strategy"],"rag_mode":"vector","intent":"research"}
     monkeypatch.setattr(router.OllamaService,"generate",AsyncMock(return_value={"content":json.dumps(decision)}))

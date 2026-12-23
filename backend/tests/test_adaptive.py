@@ -12,21 +12,26 @@ def decision(route='direct', agents=None, **kw):
 def test_direct_bypasses_tools(monkeypatch):
     generate=AsyncMock(side_effect=[
         {"content":json.dumps(decision())},{"content":"Hello! How can I help?"},
-        {"content":json.dumps(decision())},{"content":"Hello! How can I help?"},
-        {"content": '{"passes":true,"feedback":""}'},
+        {"content":'{"passes":true,"feedback":""}'},
     ])
     monkeypatch.setattr(router.OllamaService,'generate',generate)
     monkeypatch.setattr(nodes,'worker',AsyncMock(side_effect=AssertionError('No tools expected')))
     result=asyncio.run(business_graph.ainvoke({'question':'hello'}))
-    assert result['route']=='direct' and result['routing_method']=='llm'
-    assert result['final_answer']=='Hello! How can I help?'
-    assert generate.await_count==2
+    assert result['route']=='direct' and result['routing_method']=='deterministic_direct'
+    assert 'business' in result['final_answer']
+    assert generate.await_count==0
+
+    # A non-special-cased direct request must still use the model.
     llm_result=asyncio.run(business_graph.ainvoke({'question':'Tell me something encouraging about resilience in family enterprises'}))
     assert llm_result['final_answer']=='Hello! How can I help?'
     assert llm_result['routing_method']=='llm'
-    assert [c.kwargs["purpose"] for c in generate.await_args_list]==["router","direct_chat","router","direct_chat","relevance_check"]
+    assert [c.kwargs["purpose"] for c in generate.await_args_list]==["router","direct_chat","relevance_check"]
 
 def test_local_search_only(monkeypatch):
+    # This fixture uses the previous release's wire protocol; exercise its compatibility switch.
+    from backend.app.core.config import get_settings
+    legacy_settings = get_settings().model_copy(update={"unified_synthesis_enabled": False})
+    monkeypatch.setattr(nodes, "get_settings", lambda: legacy_settings)
     generate=AsyncMock(side_effect=[{'content':json.dumps(decision('agent',['market'],search_queries=['Vizag fish suppliers']))},{'content':'F| Vizag supplier information is supplied [E01].'},{'content':'{"unsupported_ids":[]}'}])
     monkeypatch.setattr(router.OllamaService,'generate',generate)
     search=AsyncMock(return_value=[{'content':'Vizag fish suppliers: supplier information','url':'https://example.org','score':.9}])
@@ -39,6 +44,10 @@ def test_local_search_only(monkeypatch):
     assert generate.await_count==3
 
 def test_strategy_only(monkeypatch):
+    # This fixture uses the previous release's wire protocol; exercise its compatibility switch.
+    from backend.app.core.config import get_settings
+    legacy_settings = get_settings().model_copy(update={"unified_synthesis_enabled": False})
+    monkeypatch.setattr(nodes, "get_settings", lambda: legacy_settings)
     monkeypatch.setattr(router.OllamaService,'generate',AsyncMock(side_effect=[{'content':json.dumps(decision('agent',['strategy'],rag_query='customer retention'))},{'content':'F| The document describes a retention framework [E01].\nR| Test a referral pilot and measure repeat orders.'},{'content':'{"unsupported_ids":[]}'}]))
     monkeypatch.setattr(nodes.RAGService,'search',AsyncMock(return_value=[{'text':'Retention framework','source':'retention.pdf#page=1','retrieval_method':'pinecone_dense'}]))
     monkeypatch.setattr(nodes.ResearchService,'search',AsyncMock(side_effect=AssertionError('No web expected')))

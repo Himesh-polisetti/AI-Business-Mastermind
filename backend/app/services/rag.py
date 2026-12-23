@@ -17,9 +17,10 @@ from pypdf import PdfReader
 
 from backend.app.core.cache import caches, make_cache_key
 from backend.app.reliability.budget import reserve
+from backend.app.reliability.retrieval import rank_candidates, relevant_concepts, tokens, source_family
 from backend.app.core.config import get_settings
 from backend.app.core.telemetry import get_telemetry
-from backend.app.services.bm25 import BM25IndexStore, bm25_rank_texts, tokenize
+from backend.app.services.bm25 import BM25IndexStore, bm25_rank_texts
 from backend.app.services.knowledge_graph import KnowledgeGraphStore, extract_entities
 from backend.app.services.llm import OllamaService
 from backend.app.services.rag_selector import select_rag_strategy, StrategyMode
@@ -39,7 +40,7 @@ def clear_pinecone_index_cache() -> None:
 
 
 def _normalize_text_key(text: str) -> str:
-    return " ".join((text or "").lower().split())[:160]
+    return " ".join((text or "").lower().split())
 
 
 def reciprocal_rank_fusion(
@@ -56,24 +57,30 @@ def reciprocal_rank_fusion(
     for items, weight in ranked_lists:
         if weight <= 0 or not items:
             continue
-        for rank, item in enumerate(items, start=1):
+        lane_seen = set()
+        rank = 0
+        for item in items:
             source = str(item.get("source", "unknown"))
             text = str(item.get("text", ""))
             if not text.strip():
                 continue
             dedup_key = (source, _normalize_text_key(text))
+            if dedup_key in lane_seen:
+                continue
+            lane_seen.add(dedup_key)
+            rank += 1
             contrib = weight / (rrf_k + rank)
             scores[dedup_key] = scores.get(dedup_key, 0.0) + contrib
-            methods.setdefault(dedup_key, set()).add(str(item.get("retrieval_method", "dense")))
+            methods.setdefault(dedup_key, set()).update(str(item.get("retrieval_method", "dense")).split("+"))
             if dedup_key not in merged:
                 merged[dedup_key] = dict(item)
             else:
-                # Preserve highest component score metadata when combining signals.
                 existing_meta = dict(merged[dedup_key].get("metadata") or {})
                 new_meta = dict(item.get("metadata") or {})
                 merged[dedup_key]["metadata"] = {**new_meta, **existing_meta}
-                if float(item.get("score") or 0.0) > float(merged[dedup_key].get("score") or 0.0):
-                    merged[dedup_key]["raw_score"] = item.get("score")
+            if "pinecone_dense" in str(item.get("retrieval_method", "")).split("+"):
+                merged[dedup_key]["dense_score"] = item.get("dense_score", item.get("score"))
+
 
     fused: list[dict[str, Any]] = []
     for key, rrf_score in sorted(scores.items(), key=lambda kv: kv[1], reverse=True):
@@ -97,25 +104,20 @@ def _evaluate_sufficiency(query: str, hits: list[dict[str, Any]], target_k: int)
 
     Returns (is_sufficient, missing_terms).
     """
-    q_terms = list(dict.fromkeys(tokenize(query, drop_stopwords=True)))
-    if not hits:
-        return False, q_terms[:5]
-    if not q_terms:
-        return len(hits) >= min(2, target_k), []
-
-    corpus = " ".join(str(h.get("text", "")).lower() for h in hits)
-    covered = [t for t in q_terms if t in corpus or (len(t) >= 5 and t[:5] in corpus)]
-    missing = [t for t in q_terms if t not in covered]
-    coverage = len(covered) / len(q_terms)
-    distinct_sources = {str(h.get("source", "")).split("#")[0] for h in hits if h.get("source")}
-    top_score = max(float(h.get("score") or 0.0) for h in hits)
-
-    sufficient = (
-        (coverage >= 0.65 and len(hits) >= min(3, target_k))
-        or (coverage >= 0.8 and top_score >= 0.45)
-        or (len(distinct_sources) >= 2 and coverage >= 0.6 and len(hits) >= min(2, target_k))
-    )
-    return sufficient, missing[:5]
+    q_terms = tokens(query)
+    passages = [h for h in hits if h.get("source_type") != "knowledge_graph"]
+    ranked = rank_candidates(query, passages, max(target_k, 2), concepts=relevant_concepts(query))
+    usable = [h for h in ranked if not h.get("weak_relevance")]
+    corpus = tokens(" ".join(str(h.get("text", "")) for h in usable))
+    missing = sorted(q_terms - corpus)
+    coverage = len(q_terms & corpus) / max(1, len(q_terms))
+    families = {source_family(h) for h in usable}
+    # Two relevant independent sources or several relevant passages. Graph hints
+    # alone must not prematurely stop a passage search.
+    enough = len({_normalize_text_key(str(h.get("text", ""))) for h in usable}) >= min(2, target_k) and (
+        coverage >= .65 or (len(families) >= 2 and coverage >= .50)
+        or (len(usable) >= 3 and not q_terms))
+    return enough, missing[:5]
 
 
 def _refine_query(original_query: str, missing_terms: list[str], hits: list[dict[str, Any]]) -> str:
@@ -328,8 +330,14 @@ class RAGService:
 
         dense_error: str | None = None
         dense_hits: list[dict[str, Any]] = []
+        sparse_task = asyncio.create_task(self._bm25_search(query, candidate_k, [])) if hybrid_enabled else None
         try:
             dense_hits = await self._dense_search(query, candidate_k)
+        except asyncio.CancelledError:
+            if sparse_task is not None:
+                sparse_task.cancel()
+                await asyncio.gather(sparse_task, return_exceptions=True)
+            raise
         except Exception as exc:
             dense_error = type(exc).__name__
             log.warning("Pinecone dense search failed (%s); falling back to BM25 if available", type(exc).__name__)
@@ -339,23 +347,42 @@ class RAGService:
                 raise RuntimeError(f"Pinecone retrieval failed: {dense_error}")
             return dense_hits[:limit], {"dense_count": len(dense_hits), "bm25_count": 0, "dense_error": dense_error}
 
-        bm25_hits = await self._bm25_search(query, candidate_k, dense_hits)
+        sparse_error = None
+        try:
+            bm25_hits = await sparse_task
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            sparse_error = type(exc).__name__
+            bm25_hits = []
+            log.warning("Local sparse search failed (%s); preserving dense candidates", sparse_error)
+        if not bm25_hits and dense_hits and not sparse_error:
+            try:
+                bm25_hits = await self._bm25_search(query, candidate_k, dense_hits)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                sparse_error = type(exc).__name__
+                bm25_hits = []
         if not dense_hits and not bm25_hits:
-            if dense_error:
-                raise RuntimeError(f"Knowledge retrieval failed: {dense_error}")
+            if dense_error or sparse_error:
+                raise RuntimeError(f"Knowledge retrieval failed: {dense_error or sparse_error}")
             return [], {"dense_count": 0, "bm25_count": 0, "dense_error": dense_error}
 
         # Normalize dense hits to include source_type consistently.
         fused = reciprocal_rank_fusion(
             [(dense_hits, dense_weight), (bm25_hits, bm25_weight)],
             rrf_k=rrf_k,
-            limit=limit,
+            limit=len(dense_hits)+len(bm25_hits),
         )
+        fused = rank_candidates(query, fused, limit, concepts=relevant_concepts(query),
+                                required_methods=("pinecone_dense", "bm25_fts5"))
         return fused, {
             "dense_count": len(dense_hits),
             "bm25_count": len(bm25_hits),
             "fused_count": len(fused),
             "dense_error": dense_error,
+            "sparse_error": sparse_error,
         }
 
     async def search(self, query: str, limit: int | None = None) -> list[dict]:
@@ -367,7 +394,7 @@ class RAGService:
 
         cache_enabled = bool(self._setting("cache_enabled", False))
         telemetry = get_telemetry()
-        cache_key = make_cache_key("rag_hybrid", self.collection, self.settings.pinecone_namespace, query.strip().lower(), top_k)
+        cache_key = make_cache_key("rag_hybrid_v2", self.collection, self.settings.pinecone_namespace, query.strip().lower(), top_k)
         if cache_enabled:
             cached = caches.rag.get(cache_key)
             if cached is not None:
@@ -377,8 +404,8 @@ class RAGService:
             if telemetry is not None:
                 telemetry.record_cache("rag", False)
 
-        results, _ = await self._hybrid_once(query, top_k)
-        if cache_enabled and results:
+        results, meta = await self._hybrid_once(query, top_k)
+        if cache_enabled and results and not (meta.get("dense_error") or meta.get("sparse_error")):
             caches.rag.set(cache_key, results)
         return results
 
@@ -405,7 +432,7 @@ class RAGService:
 
         cache_enabled = bool(self._setting("cache_enabled", False))
         cache_key = make_cache_key(
-            "rag_adaptive",
+            "rag_adaptive_v2",
             selection.strategy,
             self.collection,
             self.settings.pinecone_namespace,
@@ -427,17 +454,25 @@ class RAGService:
             return {"items":items, "strategy":"vector", "reason":selection.reason, "iterations":1,
                     "queries":[query], "graph_hits":0, "elapsed_ms":round((time.perf_counter()-started)*1000,2), "errors":[]}
         all_items: list[dict[str, Any]] = []
-        seen_keys: set[tuple[str, str]] = set()
+        seen_keys: dict[tuple[str, str, Any], int] = {}
         queries_run: list[str] = []
         errors: list[str] = []
 
         def _append_unique(items: list[dict[str, Any]]) -> int:
             added = 0
             for item in items:
-                key = (str(item.get("source", "")), _normalize_text_key(str(item.get("text", ""))))
-                if key in seen_keys or not key[1]:
+                key = (str(item.get("source", "")), _normalize_text_key(str(item.get("text", ""))), item.get("source_type"))
+                if not key[1]:
                     continue
-                seen_keys.add(key)
+                if key in seen_keys:
+                    idx = seen_keys[key]
+                    previous = all_items[idx]
+                    # Keep true method provenance across refinements; do not mix graph and passage.
+                    if previous.get("source_type") == item.get("source_type"):
+                        combined = rank_candidates(query, [previous, item], 1, concepts=relevant_concepts(query))
+                        if combined: all_items[idx] = combined[0]
+                    continue
+                seen_keys[key] = len(all_items)
                 all_items.append(item)
                 added += 1
             return added
@@ -451,8 +486,13 @@ class RAGService:
         # Run Graph RAG once when selected (bounded BFS, fast local SQLite).
         if selection.use_graph:
             graph_limit = int(self._setting("rag_graph_max_results", 6))
-            graph_hits = await self._graph_search(current_query, limit=graph_limit)
-            graph_count = _append_unique(graph_hits)
+            try:
+                graph_hits = await self._graph_search(current_query, limit=graph_limit)
+                graph_count = _append_unique(graph_hits)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                errors.append(f"Graph lookup degraded: {type(exc).__name__}")
 
         # Run Hybrid RAG (and selective Agentic refinement loop if justified).
         if selection.use_hybrid or selection.strategy == "agentic_vector":
@@ -469,6 +509,8 @@ class RAGService:
                         batch, meta = await self._hybrid_once(current_query, top_k)
                     if meta.get("dense_error"):
                         errors.append(f"Dense vector search degraded: {meta['dense_error']}")
+                    if meta.get("sparse_error"):
+                        errors.append(f"Sparse search degraded: {meta['sparse_error']}")
                     _append_unique(batch)
                 except Exception as exc:
                     errors.append(type(exc).__name__)
@@ -489,11 +531,12 @@ class RAGService:
         # Rank passages ahead of overly broad graph items while preserving top graph context.
         graph_items = [i for i in all_items if i.get("source_type") == "knowledge_graph"]
         passage_items = [i for i in all_items if i.get("source_type") != "knowledge_graph"]
-        passage_items.sort(key=lambda x: float(x.get("rrf_score") or x.get("score") or 0.0), reverse=True)
-        graph_items.sort(key=lambda x: float(x.get("score") or 0.0), reverse=True)
-
-        # Keep balanced budget: up to `top_k` passages + up to 3 graph relationship items.
-        final_items = passage_items[:top_k] + graph_items[: (3 if selection.use_graph else 0)]
+        concepts = relevant_concepts(query)
+        passage_items = rank_candidates(query, passage_items, top_k, concepts=concepts,
+            required_methods=("pinecone_dense", "bm25_fts5") if selection.use_hybrid else ())
+        graph_items = rank_candidates(query, graph_items, min(3, top_k), concepts=concepts)
+        # Keep graph hints separately ranked; they are not dense passages.
+        final_items = passage_items + (graph_items if selection.use_graph else [])
         elapsed_ms = (time.perf_counter() - started) * 1000.0
 
         if telemetry is not None:

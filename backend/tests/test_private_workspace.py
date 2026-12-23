@@ -221,6 +221,10 @@ def test_upgrade_preserves_old_conversation():
 
 
 def test_real_graph_private_document_answer_without_web(client, monkeypatch):
+    # This fixture uses the previous release's wire protocol; exercise its compatibility switch.
+    from backend.app.core.config import get_settings
+    legacy_settings = get_settings().model_copy(update={"unified_synthesis_enabled": False})
+    monkeypatch.setattr(nodes, "get_settings", lambda: legacy_settings)
     from backend.app.services.research import ResearchService
     from backend.app.services.rag import RAGService
     from backend.app.services.llm import OllamaService

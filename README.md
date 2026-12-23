@@ -2,7 +2,9 @@
 
 AI Business Mastermind is a local-first, multi-agent business intelligence assistant powered by **FastAPI**, **React + Vite**, **LangGraph**, **Ollama**, **Pinecone**, **SQLite FTS5 BM25 + Knowledge Graph**, **Tavily**, and **MySQL**.
 
-**Current release: v2.0.0 release candidate** — claim-aware synthesis, adaptive retrieval, natural-language financial tool binding, safe custom formulas, bounded provider calls and progressive SSE. See [v2.0 upgrade and testing guide](V2_0_UPGRADE.md) before running.
+**Current release: v2.1.0 release candidate** — adaptive response depth, unified evidence report, targeted review and typed order economics. See [v2.1 upgrade guide](V2_1_UPGRADE.md).
+
+**Previous release: v2.0.0 release candidate** — claim-aware synthesis, adaptive retrieval, natural-language financial tool binding, safe custom formulas, bounded provider calls and progressive SSE. See [v2.0 upgrade and testing guide](V2_0_UPGRADE.md) before running.
 
 Existing installation? Start with [V2_0_UPGRADE.md](V2_0_UPGRADE.md). Earlier upgrade files document historical releases only.
 

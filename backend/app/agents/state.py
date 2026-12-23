@@ -13,6 +13,8 @@ class BusinessState(TypedDict, total=False):
     replans: int
     errors: list[str]
     context: str
+    user_turns: list[str]
+    context_calculation: dict[str, Any]
     business_memory: dict[str, str]
     project_context: dict[str, str]
     replan: bool

@@ -95,6 +95,10 @@ def test_prohibited_worker_never_invokes_web(monkeypatch):
     web.assert_not_awaited()
 
 def test_end_to_end_vector_policy(monkeypatch):
+    # This fixture uses the previous release's wire protocol; exercise its compatibility switch.
+    from backend.app.core.config import get_settings
+    legacy_settings = get_settings().model_copy(update={"unified_synthesis_enabled": False})
+    monkeypatch.setattr(nodes, "get_settings", lambda: legacy_settings)
     response=AsyncMock(side_effect=[direct(),{"content":"F| The screening document advises evaluating customer demand [E01]."},{"content":'{"unsupported_ids":[]}'}])
     monkeypatch.setattr(router.OllamaService,"generate",response)
     dense=AsyncMock(return_value=[{"text":"Evaluate customer demand","source":"screening.pdf#page=4","retrieval_method":"pinecone_dense","source_type":"knowledge_base","score":.9}])

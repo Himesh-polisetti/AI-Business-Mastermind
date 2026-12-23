@@ -90,6 +90,11 @@ def capability_hints(task: str, state: dict[str, Any], policy: SourcePolicy) -> 
         project = state.get("project_context") or {}
         local_signal = bool(re.search(r"\b(?:in|around|location:)\s+[A-Z][\w -]+", user_history+" "+str(project.get("description",""))))
     if not definition:
+        # Local named-person discovery requires external evidence, not model memory.
+        if local_signal and re.search(r"\b(?:who|identify|list|find|name)\b", q) and re.search(r"\b(?:business\s*(?:man|men|people|person|magnates?|magnets?)|entrepreneurs?|industrialists?|developers?)\b", q):
+            hints.add("market")
+        if re.search(r"\b(?:worker|employee|staff)\b", q) and re.search(r"\b(?:another shop|own shop|competing shop|customer relations?|customers? (?:left|lost))\b", q) and re.search(r"\b(?:strateg\w*|stratag\w*|solve|advice|how can|what should)\b", q):
+            hints.add("strategy")
         if (re.search(r"\b(?:current|latest|today.s|recent|live)\b", q) and re.search(r"\b(?:prices?|schemes?|demand|markets?|competitors?|regulations?|weather|suppliers?|data|news)\b", q)) or (
             local_signal and re.search(r"\b(?:suppliers?|wholesale markets?|major markets?|retail prices?|top restaurants?|competitors?|competition|compititions|weather|market demand)\b", q)):
             hints.add("market")

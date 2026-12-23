@@ -1,11 +1,13 @@
 """Request-scoped evidence IDs, source policy verification and citation checks."""
 import re
 import json
+from backend.app.reliability.finance import has_calculated_results
 from typing import Any
+from backend.app.reliability.retrieval import focus_excerpt, text_key, source_identity, source_hint, select_diverse
 
-def evidence_rows(findings: list[dict], budget: int = 6400) -> list[dict]:
-    rows, seen = [], set()
-    for rank in range(6):
+def evidence_rows(findings: list[dict], budget: int = 6400, *, question: str = "") -> list[dict]:
+    candidates, seen = [], set()
+    for rank in range(12):
         for finding in findings:
             items = finding.get("items") or []
             if rank >= len(items): continue
@@ -13,23 +15,45 @@ def evidence_rows(findings: list[dict], budget: int = 6400) -> list[dict]:
             source = item.get("source") or item.get("url")
             content = str(item.get("text") or item.get("content") or "")
             calculation = item.get("calculation")
-            key = (source, content[:160], str(calculation))
+            if calculation is not None and not has_calculated_results(calculation):
+                # Missing-input records are not numerical evidence; synthesis keeps
+                # the original diagnostic separately.
+                calculation = None
+            key = (finding["agent"], source_identity(item), text_key(item), str(calculation), item.get("source_type"))
             if key in seen or not (content or calculation): continue
-            row = {"id": f"E{len(rows)+1:02d}", "agent":finding["agent"], "source":source,
-                   "method":item.get("retrieval_method"), "source_type":item.get("source_type"), "text":content[:950]}
+            row = {"agent":finding["agent"], "source":source,
+                   "method":item.get("retrieval_method"), "source_type":item.get("source_type"), "text":focus_excerpt(content, question, 950)}
             if calculation is not None: row["calculation"] = calculation
             if item.get("evidence_scope"): row["scope"] = item["evidence_scope"]
+            hint = item.get("source_hint") or source_hint(item)
+            if hint: row["source_hint"] = hint
             if item.get("weak_relevance"): row["weak_relevance"] = True
             if item.get("relevance_score") is not None: row["relevance_score"] = item["relevance_score"]
+            for field in ("title","published_date","score"):
+                if item.get(field) is not None: row[field]=item[field]
             if item.get("url"): row["url"] = item["url"]
-            if item.get("metadata", {}).get("page_number") is not None:
+            if (item.get("metadata") or {}).get("page_number") is not None:
                 row["page"] = item["metadata"]["page_number"]
-            if len(json.dumps(rows+[row],ensure_ascii=False)) <= budget:
-                rows.append(row); seen.add(key)
-    return rows
+            candidates.append(row)
+            seen.add(key)
+    # Existing evidence IDs are assigned only once after selection; keep weak
+    # results last so they cannot crowd out usable passages or graph evidence.
+    rows = []
+    chosen = set()
+    order = select_diverse(candidates, len(candidates), preserve_agents=True,
+                           required_methods=("pinecone_dense","bm25_fts5","graph_rag"))
+    for row in order:
+        proposed = {**row, "id": f"E{len(rows)+1:02d}"}
+        if len(json.dumps(rows+[proposed],ensure_ascii=False)) <= budget:
+            rows.append(proposed)
+            chosen.add(id(row))
+    # Keep the former round-robin ID order for compatibility and stable citations.
+    return [{**row, "id": f"E{i:02d}"} for i,row in
+            enumerate((r for r in candidates if id(r) in chosen), 1)]
 
 def source_errors(policy: dict, rows: list[dict]) -> list[str]:
     errors = []
+    rows = [r for r in rows if not r.get("weak_relevance")]
     available = {r["agent"] for r in rows if r.get("source") or r.get("calculation") is not None}
     for agent in policy.get("required", ()):
         if agent not in available:
@@ -43,7 +67,7 @@ def source_errors(policy: dict, rows: list[dict]) -> list[str]:
         errors.append("No Pinecone dense evidence was retrieved.")
     if mode in ("graph", "hybrid+graph", "agentic_hybrid_graph") and not any(r.get("source_type")=="knowledge_graph" for r in rows):
         errors.append("No knowledge graph evidence was retrieved.")
-    if mode in ("hybrid", "hybrid+graph", "agentic_hybrid", "agentic_hybrid_graph") and not ({"pinecone_dense"} & methods and any(m.startswith("bm25") for m in methods)):
+    if mode in ("hybrid", "hybrid+graph", "agentic_hybrid", "agentic_hybrid_graph") and not ({"pinecone_dense"} & methods and "bm25_fts5" in methods):
         errors.append("Both dense and sparse retrieval evidence are required for the requested mode.")
     return errors
 

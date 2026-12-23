@@ -14,6 +14,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 
 from backend.app.core.cache import caches, make_cache_key
 from backend.app.reliability.budget import reserve
+from backend.app.reliability.retrieval import source_hint, credibility_bonus
 from backend.app.core.config import get_settings
 from backend.app.core.telemetry import get_telemetry
 
@@ -116,6 +117,10 @@ class ResearchService:
                     "source_type": "web",
                 }
             )
+
+        for item in items:
+            item["source_hint"] = source_hint(item)
+        items.sort(key=lambda item: item["score"] + credibility_bonus(item), reverse=True)
 
         if telemetry is not None:
             telemetry.record_stage(

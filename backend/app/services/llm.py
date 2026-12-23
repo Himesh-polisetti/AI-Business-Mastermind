@@ -30,8 +30,16 @@ _clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient
 TokenCallback = Callable[[str], Awaitable[None]]
 
 
-class OllamaError(RuntimeError):
+class LLMProviderError(RuntimeError):
+    """Provider failure (without exposing request or credential data)."""
+
+class OllamaError(LLMProviderError):
     pass
+
+class GroqError(LLMProviderError):
+    def __init__(self, message, status_code=None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _get_semaphore(max_concurrency: int) -> asyncio.Semaphore:
@@ -90,12 +98,12 @@ class OllamaService:
         s = self.settings
         api_key = s.groq_api_key.get_secret_value()
         if not api_key:
-            raise OllamaError("Groq API key is not configured.")
+            raise GroqError("Groq API key is not configured.")
 
         cloud_messages = []
         for message in messages:
             if message.get("images"):
-                raise OllamaError("Cloud vision integration is not configured.")
+                raise GroqError("Cloud vision integration is not configured.")
             cloud_messages.append({
                 "role": message["role"],
                 "content": message.get("content", ""),
@@ -109,7 +117,7 @@ class OllamaService:
             "reasoning_effort": "low" if think else "none",
             "stream": stream,
         }
-        if purpose in ("router", "relevance_check", "planner", "finance_plan", "claim_review"):
+        if purpose in ("router", "relevance_check", "planner", "finance_plan", "claim_review", "unified_review"):
             payload["temperature"] = 0
         if isinstance(schema, dict):
             payload["response_format"] = {
@@ -155,7 +163,7 @@ class OllamaService:
                                 continue
                             chunk = json.loads(raw)
                             if chunk.get("error"):
-                                raise OllamaError("Groq streaming failed.")
+                                raise GroqError("Groq streaming failed.")
                             usage = chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage") or usage
                             actual_model = chunk.get("model") or actual_model
                             choices = chunk.get("choices") or []
@@ -169,11 +177,22 @@ class OllamaService:
                                     await on_token(token)
                             finish_reason = choice.get("finish_reason") or finish_reason
                     if not completed and not finish_reason:
-                        raise OllamaError("Groq stream ended unexpectedly.")
+                        raise GroqError("Groq stream ended unexpectedly.")
                     content = "".join(parts).strip()
                 else:
-                    response = await client.post(url, headers=headers, json=payload)
-                    response.raise_for_status()
+                    for attempt in range(2):
+                        try:
+                            response = await client.post(url, headers=headers, json=payload)
+                            response.raise_for_status()
+                            break
+                        except httpx.HTTPStatusError as error:
+                            if error.response.status_code not in (502,503,504) or attempt:
+                                raise
+                        except (httpx.ConnectError, httpx.ConnectTimeout):
+                            if attempt:
+                                raise
+                        await asyncio.sleep(0.5)
+                        reserve("llm")
                     data = response.json()
                     choice = data["choices"][0]
                     content = (choice["message"].get("content") or "").strip()
@@ -181,8 +200,9 @@ class OllamaService:
                     actual_model = data.get("model") or actual_model
                     usage = data.get("usage") or {}
 
+            log.info("groq.completion purpose=%s finish_reason=%s budget=%s completion_tokens=%s", purpose, finish_reason, payload.get("max_completion_tokens"), usage.get("completion_tokens"))
             if not content:
-                raise OllamaError("Groq returned an empty response.")
+                raise GroqError("Groq returned an empty response.")
             timing = self._record_metrics(
                 {
                     "prompt_eval_count": usage.get("prompt_tokens", 0),
@@ -199,15 +219,18 @@ class OllamaService:
                 "model": actual_model,
                 "used_fallback": False,
                 "truncated": finish_reason == "length",
+                "finish_reason": finish_reason,
                 "timing": timing,
             }
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
+            log.warning("groq.request_failed purpose=%s status=%s", purpose, code)
             if code == 429:
-                raise OllamaError("Groq rate limit or quota exceeded. Try again later.") from exc
-            raise OllamaError(f"Groq request failed (HTTP {code}).") from exc
+                raise GroqError("Groq rate limit or quota exceeded. Try again later.", code) from exc
+            raise GroqError(f"Groq request failed (HTTP {code}).", code) from exc
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
-            raise OllamaError("Groq request failed or returned an invalid response.") from exc
+            log.warning("groq.request_failed purpose=%s error=%s", purpose, type(exc).__name__)
+            raise GroqError("Groq request failed or returned an invalid response.") from exc
 
     def _build_payload(
         self,
@@ -269,8 +292,8 @@ class OllamaService:
                 used_fallback=used_fallback,
             )
         log.info(
-            "ollama.%s model=%s elapsed_ms=%.1f load_ms=%.1f prompt_tokens=%d eval_tokens=%d fallback=%s stream=%s",
-            purpose,
+            "%s.%s model=%s elapsed_ms=%.1f load_ms=%.1f prompt_tokens=%d eval_tokens=%d fallback=%s stream=%s",
+            getattr(self.settings,"llm_provider","ollama"), purpose,
             model,
             elapsed_ms,
             load_ms,

@@ -10,7 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 class Settings(BaseSettings):
     app_name: str = "AI Business Mastermind"
-    app_version: str = "2.0.0"
+    app_version: str = "2.1.0"
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     log_level: str = "INFO"
@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     agent_max_replans: int = Field(default=1, ge=0, le=2)
     evidence_char_budget: int = Field(default=6400, ge=1500, le=16000)
     chat_request_timeout_seconds: float = Field(default=600.0, ge=30.0, le=900.0)
+    # v2.1 unified response architecture; disable for legacy compatibility.
+    unified_synthesis_enabled: bool = True
+    cloud_response_max_tokens: int = Field(default=5000, ge=512, le=12000)
+    cloud_evidence_char_budget: int = Field(default=18000, ge=4000, le=48000)
     adaptive_sections_enabled: bool = True
     section_num_predict: int = Field(default=720, ge=128, le=1200)
     section_max_count: int = Field(default=4, ge=2, le=5)
@@ -84,7 +88,7 @@ class Settings(BaseSettings):
     adaptive_retrieval_enabled: bool = True
     retrieval_max_attempts: int = Field(default=2, ge=1, le=3)
     retrieval_candidate_k: int = Field(default=10, ge=5, le=20)
-    max_llm_calls: int = Field(default=18, ge=4, le=40)
+    max_llm_calls: int = Field(default=9, ge=4, le=40)
     max_web_calls: int = Field(default=6, ge=1, le=15)
     max_pinecone_calls: int = Field(default=6, ge=1, le=15)
     finance_dynamic_enabled: bool = True

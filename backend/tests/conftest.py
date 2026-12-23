@@ -26,6 +26,8 @@ def client(monkeypatch):
     from backend.app.core.config import get_settings
     from pydantic import SecretStr
     test_settings = get_settings().model_copy(update={
+        "email_provider": "smtp",
+        "smtp_security": "starttls",
         "smtp_host": "smtp.test.invalid",
         "smtp_username": "sender@example.com",
         "smtp_password": SecretStr("test-smtp-password"),
