@@ -44,21 +44,22 @@ from backend.app.services.signup_email import (
     code_hash, configured, make_code, send_signup_code, throttle, token_hash, utc,
 )
 from pathlib import Path
+from backend.app.reliability.presentation import web_citation_index
 
 
 log = logging.getLogger("abm.chat")
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 _NODE_STATUS = {
-    "supervisor": "Choosing how to help",
+    "supervisor": "Planning your answer",
     "moderate_plan": "Preparing specialist agents",
-    "planner": "Planning multi-step research",
-    "execute": "Running specialist agents",
-    "synthesis": "Synthesizing answer",
-    "relevance_check": "Checking answer relevance",
-    "bounded_correction": "Refining answer",
-    "critic": "Reviewing completeness",
-    "quick_answer": "Preparing response",
+    "planner": "Planning the analysis",
+    "execute": "Preparing your answer",
+    "synthesis": "Preparing your answer",
+    "relevance_check": "Checking your answer",
+    "bounded_correction": "Refining your answer",
+    "critic": "Reviewing the analysis",
+    "quick_answer": "Preparing your answer",
 }
 
 
@@ -629,7 +630,7 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                                     (
                                         "status",
                                         {
-                                            "status": _NODE_STATUS.get(node, node),
+                                            "status": _NODE_STATUS.get(node, "Working on your request"),
                                             "node": node,
                                             **({"route": state.get("route"), "intent": state.get("intent")} if node == "supervisor" else {}),
                                             **({"routing_method": state.get("routing_method")} if node == "supervisor" else {}),
@@ -686,6 +687,10 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
             timing = telemetry.summary()
             timing["call_budget_used"] = budget_snapshot()
             sources = state.get("sources") or []
+            web_citations = web_citation_index(state.get("evidence_records"), sources)
+            quality_errors = list(dict.fromkeys(str(e) for e in [
+                *(state.get("quality_errors") or []), *(state.get("errors") or [])
+            ] if e))
             meta = {
                 "route": state.get("route"),
                 "intent": state.get("intent"),
@@ -695,13 +700,14 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                 "review_status": state.get("review_status"),
                 "corrections": state.get("corrections", 0),
                 "quality_status": state.get("quality_status"),
-                "quality_errors": state.get("quality_errors", []),
+                "quality_errors": quality_errors,
                 "sections": [{k:s.get(k) for k in ("id","title","status","reason")} for s in state.get("sections", [])],
                 "first_section_ms": state.get("first_section_ms"),
                 "source_policy": state.get("source_policy", {}),
                 "rag_strategy": state.get("rag_strategy"),
                 "rag_iterations": state.get("rag_iterations", 0),
                 "sources": sources,
+                "web_citations": web_citations,
                 "total_api_ms": timing["total_api_ms"],
                 "trace_id": timing["trace_id"],
                 "business_memory": state.get("business_memory", business_memory),
@@ -754,13 +760,14 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
                 "review_status": state.get("review_status"),
                 "corrections": state.get("corrections", 0),
                 "quality_status": state.get("quality_status"),
-                "quality_errors": state.get("quality_errors", []),
+                "quality_errors": quality_errors,
                 "sections": [{k:s.get(k) for k in ("id","title","status","reason")} for s in state.get("sections", [])],
                 "first_section_ms": state.get("first_section_ms"),
                 "source_policy": state.get("source_policy", {}),
                 "rag_strategy": state.get("rag_strategy"),
                 "rag_iterations": state.get("rag_iterations", 0),
                 "sources": sources,
+                "web_citations": web_citations,
                 "timing": timing,
                 "business_memory": state.get("business_memory", business_memory),
             }
@@ -773,7 +780,7 @@ async def _run_chat_stream(p: Query, request: Request, *, use_sse: bool):
             raise
         except Exception:
             log.exception("chat.execution_failed trace=%s", telemetry.trace_id)
-            err_msg = "Analysis failed. Check the configured model provider and backend logs."
+            err_msg = "The analysis could not be completed. Please try again."
             yield _format_sse("error", {"error": err_msg}) if use_sse else _format_ndjson({"error": err_msg})
         finally:
             if not task.done():
@@ -828,6 +835,8 @@ async def attachment(
     settings = get_settings()
     try:
         if image_mode == "vision" and suffix in IMAGE_TYPES:
+            if settings.llm_provider == "cloudflare":
+                raise HTTPException(422, "The configured Workers AI model is text-only. Use OCR for this image.")
             if not settings.ollama_vision_model:
                 raise HTTPException(422, "Vision is not configured. Set OLLAMA_VISION_MODEL to an installed image-capable Ollama model, or use OCR.")
             def encode_image():

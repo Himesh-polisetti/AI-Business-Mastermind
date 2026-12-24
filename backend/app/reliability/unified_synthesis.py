@@ -230,7 +230,7 @@ async def synthesize(state, settings, ask, extract_sources):
     findings = [f for f in state.get("findings", []) if f.get("agent") not in forbidden]
     source_only = bool(required & SOURCE_AGENTS and SOURCE_AGENTS-required <= forbidden)
     intent = response_intent(state, settings)
-    cloud = getattr(settings, "llm_provider", "") == "groq"
+    cloud = getattr(settings, "llm_provider", "") in ("groq", "cloudflare")
     budget = getattr(settings, "cloud_evidence_char_budget", 18000) if cloud else settings.evidence_char_budget
     if not cloud and intent.depth=="deep" and len(requested_deliverables(state.get("question","")))>=3 and not policy.get("strict"):
         # The workspace can contain more sources than any one local prompt;

@@ -1,9 +1,10 @@
-"""Local Ollama and Groq generation, Pinecone embeddings, and timing telemetry."""
+"""Local Ollama, Groq and Cloudflare Workers AI generation, Pinecone embeddings, and timing telemetry."""
 
 from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import weakref
 from collections.abc import Awaitable, Callable
@@ -35,6 +36,12 @@ class LLMProviderError(RuntimeError):
 
 class OllamaError(LLMProviderError):
     pass
+
+class CloudflareError(LLMProviderError):
+    def __init__(self, message, status_code=None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class GroqError(LLMProviderError):
     def __init__(self, message, status_code=None):
@@ -83,7 +90,13 @@ class OllamaService:
     def __init__(self) -> None:
         self.settings = get_settings()
 
-    async def _generate_groq(
+    def _cloudflare_base(self) -> str:
+        account = self.settings.cloudflare_account_id.strip()
+        if not re.fullmatch(r"[A-Za-z0-9]{1,64}", account):
+            raise CloudflareError("Cloudflare account ID is missing or invalid.")
+        return f"https://api.cloudflare.com/client/v4/accounts/{account}/ai"
+
+    async def _generate_cloud(
         self,
         messages: list[dict],
         *,
@@ -94,32 +107,50 @@ class OllamaService:
         stream: bool = False,
         on_token: TokenCallback | None = None,
     ) -> dict:
-        """Generate via Groq's OpenAI-compatible API without changing local Ollama."""
+        """Use the selected cloud provider; never switch providers on failure."""
         s = self.settings
-        api_key = s.groq_api_key.get_secret_value()
+        cf = s.llm_provider == "cloudflare"
+        provider = s.llm_provider
+        error_type = CloudflareError if cf else GroqError
+        label = "Cloudflare Workers AI" if cf else "Groq"
+        api_key = (s.cloudflare_api_token if cf else s.groq_api_key).get_secret_value().strip()
         if not api_key:
-            raise GroqError("Groq API key is not configured.")
+            raise error_type(f"{label} API credential is not configured.")
+        selected_model = s.cloudflare_model if cf else s.groq_model
+        url = (self._cloudflare_base() + "/v1" if cf else s.groq_base_url.rstrip("/")) + "/chat/completions"
 
         cloud_messages = []
         for message in messages:
             if message.get("images"):
-                raise GroqError("Cloud vision integration is not configured.")
+                raise error_type("Cloud vision integration is not configured; use OCR.")
             cloud_messages.append({
                 "role": message["role"],
                 "content": message.get("content", ""),
             })
 
         payload: dict[str, Any] = {
-            "model": s.groq_model,
+            "model": selected_model,
             "messages": cloud_messages,
             "temperature": s.ollama_temperature,
-            "max_completion_tokens": num_predict or s.ollama_num_predict,
-            "reasoning_effort": "low" if think else "none",
+            ("max_tokens" if cf else "max_completion_tokens"): num_predict or s.ollama_num_predict,
             "stream": stream,
         }
+        if not cf:
+            payload["reasoning_effort"] = "low" if think else "none"
         if purpose in ("router", "relevance_check", "planner", "finance_plan", "claim_review", "unified_review"):
             payload["temperature"] = 0
-        if isinstance(schema, dict):
+        if cf and isinstance(schema, dict):
+            # JSON object mode is supported by Workers AI. Include the requested
+            # schema explicitly; the existing typed parsers validate the output.
+            # Do not assume Groq's strict/named schema dialect is interchangeable.
+            payload["response_format"] = {"type": "json_object"}
+            instruction = ("Return only a JSON object matching this JSON Schema: "
+                           + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
+            if cloud_messages and cloud_messages[0]["role"] == "system":
+                cloud_messages[0]["content"] += "\n\n" + instruction
+            else:
+                cloud_messages.insert(0, {"role": "system", "content": instruction})
+        elif isinstance(schema, dict):
             payload["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {
@@ -130,12 +161,14 @@ class OllamaService:
             }
         elif schema == "json":
             payload["response_format"] = {"type": "json_object"}
-            cloud_messages.insert(0, {
-                "role": "system",
-                "content": "Return a valid JSON object.",
-            })
+            if cf and cloud_messages and cloud_messages[0]["role"] == "system":
+                cloud_messages[0]["content"] += "\n\nReturn a valid JSON object."
+            else:
+                cloud_messages.insert(0, {
+                    "role": "system",
+                    "content": "Return a valid JSON object.",
+                })
 
-        url = s.groq_base_url.rstrip("/") + "/chat/completions"
         headers = {"Authorization": f"Bearer {api_key}"}
         client = _get_client(s.ollama_timeout_seconds, s.ollama_connect_timeout_seconds)
         sem = _get_semaphore(s.ollama_max_concurrency)
@@ -143,7 +176,7 @@ class OllamaService:
         parts: list[str] = []
         finish_reason = None
         usage = {}
-        actual_model = s.groq_model
+        actual_model = selected_model
 
         try:
             async with sem:
@@ -163,7 +196,7 @@ class OllamaService:
                                 continue
                             chunk = json.loads(raw)
                             if chunk.get("error"):
-                                raise GroqError("Groq streaming failed.")
+                                raise error_type(f"{label} streaming failed.")
                             usage = chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage") or usage
                             actual_model = chunk.get("model") or actual_model
                             choices = chunk.get("choices") or []
@@ -172,12 +205,14 @@ class OllamaService:
                             choice = choices[0]
                             token = (choice.get("delta") or {}).get("content") or ""
                             if token:
+                                if not isinstance(token, str):
+                                    raise ValueError("Invalid provider token")
                                 parts.append(token)
                                 if on_token is not None:
                                     await on_token(token)
                             finish_reason = choice.get("finish_reason") or finish_reason
                     if not completed and not finish_reason:
-                        raise GroqError("Groq stream ended unexpectedly.")
+                        raise error_type(f"{label} stream ended unexpectedly.")
                     content = "".join(parts).strip()
                 else:
                     for attempt in range(2):
@@ -186,23 +221,28 @@ class OllamaService:
                             response.raise_for_status()
                             break
                         except httpx.HTTPStatusError as error:
-                            if error.response.status_code not in (502,503,504) or attempt:
+                            if cf or error.response.status_code not in (502,503,504) or attempt:
                                 raise
                         except (httpx.ConnectError, httpx.ConnectTimeout):
-                            if attempt:
+                            if cf or attempt:
                                 raise
                         await asyncio.sleep(0.5)
                         reserve("llm")
                     data = response.json()
                     choice = data["choices"][0]
-                    content = (choice["message"].get("content") or "").strip()
+                    raw_content = choice["message"].get("content") or ""
+                    if cf and schema is not None and isinstance(raw_content, dict):
+                        raw_content = json.dumps(raw_content, ensure_ascii=False)
+                    if not isinstance(raw_content, str):
+                        raise ValueError("Invalid provider content")
+                    content = raw_content.strip()
                     finish_reason = choice.get("finish_reason")
                     actual_model = data.get("model") or actual_model
                     usage = data.get("usage") or {}
 
-            log.info("groq.completion purpose=%s finish_reason=%s budget=%s completion_tokens=%s", purpose, finish_reason, payload.get("max_completion_tokens"), usage.get("completion_tokens"))
+            log.info("%s.completion purpose=%s finish_reason=%s budget=%s completion_tokens=%s", provider, purpose, finish_reason, payload.get("max_tokens" if cf else "max_completion_tokens"), usage.get("completion_tokens"))
             if not content:
-                raise GroqError("Groq returned an empty response.")
+                raise error_type(f"{label} returned an empty response.")
             timing = self._record_metrics(
                 {
                     "prompt_eval_count": usage.get("prompt_tokens", 0),
@@ -224,13 +264,13 @@ class OllamaService:
             }
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
-            log.warning("groq.request_failed purpose=%s status=%s", purpose, code)
+            log.warning("%s.request_failed purpose=%s status=%s", provider, purpose, code)
             if code == 429:
-                raise GroqError("Groq rate limit or quota exceeded. Try again later.", code) from exc
-            raise GroqError(f"Groq request failed (HTTP {code}).", code) from exc
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
-            log.warning("groq.request_failed purpose=%s error=%s", purpose, type(exc).__name__)
-            raise GroqError("Groq request failed or returned an invalid response.") from exc
+                raise error_type(f"{label} rate limit or quota exceeded. Try again later.", code) from exc
+            raise error_type(f"{label} request failed (HTTP {code}).", code) from exc
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            log.warning("%s.request_failed purpose=%s error=%s", provider, purpose, type(exc).__name__)
+            raise error_type(f"{label} request failed or returned an invalid response.") from exc
 
     def _build_payload(
         self,
@@ -322,8 +362,8 @@ class OllamaService:
         purpose: str = "generate",
     ) -> dict:
         s = self.settings
-        if getattr(s, "llm_provider", "ollama") == "groq":
-            return await self._generate_groq(
+        if getattr(s, "llm_provider", "ollama") in ("groq", "cloudflare"):
+            return await self._generate_cloud(
                 messages, num_predict=num_predict, schema=schema,
                 think=think, purpose=purpose,
             )
@@ -420,8 +460,8 @@ class OllamaService:
     ) -> dict:
         """Stream tokens from Ollama's /api/chat endpoint with graceful fallback."""
         s = self.settings
-        if getattr(s, "llm_provider", "ollama") == "groq":
-            return await self._generate_groq(
+        if getattr(s, "llm_provider", "ollama") in ("groq", "cloudflare"):
+            return await self._generate_cloud(
                 messages, num_predict=num_predict, think=think,
                 purpose=purpose, stream=True, on_token=on_token,
             )
@@ -630,6 +670,35 @@ class OllamaService:
 
     async def health(self) -> dict[str, Any]:
         s = self.settings
+        if s.llm_provider == "cloudflare":
+            result = {
+                "provider": "cloudflare",
+                "reachable": False,
+                "models": [],
+                "loaded_models": [],
+                "primary_model": s.cloudflare_model,
+                "embedding_provider": s.embedding_provider,
+                "model_available": False,
+            }
+            try:
+                api_key = s.cloudflare_api_token.get_secret_value().strip()
+                if not api_key:
+                    raise CloudflareError("Cloudflare API token is not configured.")
+                client = _get_client(10.0, 3.0)
+                response = await client.get(
+                    self._cloudflare_base() + "/models/search",
+                    params={"search": s.cloudflare_model.rsplit("/", 1)[-1]},
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+                response.raise_for_status()
+                data = response.json()
+                if not data.get("success"):
+                    raise CloudflareError("Cloudflare model listing failed.")
+                models = [m["name"] for m in data.get("result", []) if m.get("name")]
+                return {**result, "reachable": True, "models": models,
+                        "model_available": s.cloudflare_model in models}
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, CloudflareError):
+                return {**result, "error": "Cloudflare model listing failed; check configuration and token permissions."}
         if getattr(s, "llm_provider", "ollama") == "groq":
             api_key = s.groq_api_key.get_secret_value()
             result = {

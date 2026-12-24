@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { AnswerPresentation, LiveProgress } from './AnswerPresentation.jsx';
+import { publicStatus, retrievalLabel, friendlyNotice } from './presentation.js';
 import './style.css';
 
 const API_BASE = '/api/v1/chat';
@@ -463,7 +463,7 @@ function App() {
         Q('');
         B(true);
         E('');
-        S('Connecting to Mastermind...');
+        S('Connecting');
         setActiveAgents({});
         setRetrievals([]);
         setLiveSources([]);
@@ -482,7 +482,7 @@ function App() {
             const attachments = [];
             const warnings = [];
             for (const selectedFile of selectedFiles) {
-                S('Reading ' + selectedFile.name + '...');
+                S('Reading your documents');
                 const form = new FormData();
                 form.append('file', selectedFile);
                 form.append('image_mode', imageMode);
@@ -506,7 +506,7 @@ function App() {
                 );
             }
 
-            S('Analyzing your question...');
+            S('Understanding your question');
 
             const response = await fetch(
                 API_BASE + '/stream',
@@ -566,7 +566,7 @@ function App() {
 
                 if (eventName === 'status' || (!eventName && data.status)) {
                     if (data.status) {
-                        S(normalizeContent(data.status));
+                        S(publicStatus(data));
                     }
                     if (Array.isArray(data.agents) && data.agents.length) {
                         setActiveAgents(prev => {
@@ -585,6 +585,9 @@ function App() {
                 if (eventName === 'agent') {
                     const name = data.agent;
                     if (name) {
+                        if (data.status === 'started') S('Using specialist agents');
+                        if (data.status === 'failed') setRetrievals(prev => prev.map(item =>
+                            item.agent === name && item.status === 'started' ? {...item, status:'failed'} : item));
                         setActiveAgents(prev => ({
                             ...prev,
                             [name]: {
@@ -599,15 +602,16 @@ function App() {
                 }
 
                 if (eventName === 'retrieval') {
+                    if (data.status === 'started') S(data.type === 'web' ? 'Searching the web' :
+                        data.type === 'document' ? 'Reading your documents' : 'Searching the knowledge base');
                     setRetrievals(prev => {
-                        const label = data.type === 'web'
-                            ? 'Tavily Web'
-                            : data.type === 'document' ? 'Private files' : (data.strategy ? data.strategy.replace(/_/g, ' ') : 'Knowledge Base');
+                        const label = retrievalLabel(data.type);
                         const key = `${data.type}:${data.query || ''}`;
                         const existingIdx = prev.findIndex(item => item.key === key);
                         const entry = {
                             key,
                             type: data.type,
+                            agent: data.agent,
                             label,
                             status: data.status || 'started',
                             count: data.count,
@@ -635,6 +639,7 @@ function App() {
                 if (eventName === 'section') {
                     if (typeof data.text === 'string' && !deliveredSections.has(data.id)) {
                         deliveredSections.add(data.id);
+                        S('Preparing your answer');
                         setStreamKind('sections');
                         streamedSoFar += (streamedSoFar ? '\n\n' : '') + (data.with_references || data.text);
                         setStreamText(streamedSoFar);
@@ -643,6 +648,7 @@ function App() {
                 }
 
                 if (eventName === 'token') {
+                    S('Writing your answer');
                     setStreamKind('draft');
                     if (typeof data.delta === 'string' && data.delta) {
                         streamedSoFar += data.delta;
@@ -691,6 +697,7 @@ function App() {
                                 rag_strategy: data.rag_strategy,
                                 rag_iterations: data.rag_iterations,
                                 sources: finalSources,
+                                web_citations: data.web_citations || {},
                                 total_api_ms: data.timing?.total_api_ms,
                                 trace_id: data.timing?.trace_id
                             }
@@ -704,11 +711,11 @@ function App() {
                     }
 
                     if (Array.isArray(data.errors) && data.errors.length) {
-                        E(
-                            data.errors
-                                .map(normalizeContent)
-                                .join('; ')
-                        );
+                        // Errors accompanying a completed answer belong with its review notes,
+                        // not a second technical error banner below the answer.
+                        M(old => old.map((m, i) => i === old.length - 1 && m.role === 'assistant'
+                            ? {...m, metadata:{...m.metadata, quality_errors:[...new Set([
+                                ...(m.metadata?.quality_errors || []), ...data.errors.map(normalizeContent)])]}} : m));
                     }
                 }
             }
@@ -834,7 +841,7 @@ function App() {
 
     function stopGeneration() {
         if (abort.current) {
-            S('Stopping generation...');
+            S('Stopping generation');
             abort.current.abort();
         }
     }
@@ -1057,79 +1064,7 @@ function App() {
 
                             {message.role === 'assistant' ? (
                                 <>
-                                    <div className="markdown" style={{ whiteSpace: 'normal' }}>
-                                        <ReactMarkdown
-                                            remarkPlugins={[remarkGfm]}
-                                            disallowedElements={['img']}
-                                            components={{
-                                                a: ({ node, ...props }) => (
-                                                    <a {...props} target="_blank" rel="noopener noreferrer" />
-                                                ),
-                                                table: ({ node, ...props }) => (
-                                                    <div className="table-wrapper"><table {...props} /></div>
-                                                )
-                                            }}
-                                        >
-                                            {normalizeContent(message.content)}
-                                        </ReactMarkdown>
-                                    </div>
-                                    {message.metadata && (
-                                        <div className="msg-meta">
-                                            <div className="meta-badges">
-                                                {message.metadata.route && (
-                                                    <span className="badge">{message.metadata.route}</span>
-                                                )}
-                                                {message.metadata.intent && ['clarification', 'brainstorm', 'followup'].includes(message.metadata.intent) && (
-                                                    <span className="badge">{message.metadata.intent}</span>
-                                                )}
-                                                {message.metadata.routing_method && (
-                                                    <span className="badge">{message.metadata.routing_method}</span>
-                                                )}
-                                                {message.metadata.quality_status && <span className="badge">Quality: {message.metadata.quality_status.replace(/_/g, " ")}</span>}
-                                                {message.metadata.quality_errors?.length > 0 && (
-                                                    <details className="source-method">
-                                                        <summary>Quality limitations</summary>
-                                                        <ul>{message.metadata.quality_errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
-                                                    </details>
-                                                )}
-                                                {message.metadata.rag_strategy && (
-                                                    <span className="badge">
-                                                        {message.metadata.rag_strategy.replace(/_/g, ' ')}
-                                                        {message.metadata.rag_iterations > 1 ? ` (${message.metadata.rag_iterations}x)` : ''}
-                                                    </span>
-                                                )}
-                                                {typeof message.metadata.total_api_ms === 'number' && (
-                                                    <span className="badge">
-                                                        {(message.metadata.total_api_ms / 1000).toFixed(1)}s
-                                                    </span>
-                                                )}
-                                            </div>
-                                            {Array.isArray(message.metadata.sources) && message.metadata.sources.length > 0 && (
-                                                <details className="sources-box">
-                                                    <summary>
-                                                        Sources & evidence ({message.metadata.sources.length})
-                                                    </summary>
-                                                    <ul>
-                                                        {message.metadata.sources.map((src, sIdx) => (
-                                                            <li key={sIdx}>
-                                                                <span className="source-tag">{src.type || src.agent}</span>{' '}
-                                                                {src.url ? (
-                                                                    <a href={src.url} target="_blank" rel="noopener noreferrer">
-                                                                        {src.title || src.url}
-                                                                    </a>
-                                                                ) : (
-                                                                    <span>{src.title || src.source}</span>
-                                                                )}
-                                                                {src.retrieval_method && (
-                                                                    <span className="source-method"> · {src.retrieval_method}</span>
-                                                                )}
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                </details>
-                                            )}
-                                        </div>
-                                    )}
+                                    <AnswerPresentation content={message.content} metadata={message.metadata || {}}/>
                                 </>
                             ) : (
                                 <div className="user-text" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
@@ -1146,69 +1081,13 @@ function App() {
                     )}
 
                     {busy && (
-                        <div className="live-panel" role="status">
-                            <p className="status">
-                                ◌ {status || 'Thinking...'}
-                            </p>
-                            {Object.keys(activeAgents).length > 0 && (
-                                <div className="meta-badges">
-                                    {Object.entries(activeAgents).map(([agentName, info]) => (
-                                        <span
-                                            key={agentName}
-                                            className={`badge agent-${info.status || 'queued'}`}
-                                        >
-                                            {info.status === 'completed' ? '✓ ' : info.status === 'failed' ? '✗ ' : '◌ '}
-                                            {agentName}
-                                            {typeof info.elapsed_ms === 'number'
-                                                ? ` ${(info.elapsed_ms / 1000).toFixed(1)}s`
-                                                : ''}
-                                        </span>
-                                    ))}
-                                </div>
-                            )}
-                            {retrievals.length > 0 && (
-                                <div className="meta-badges">
-                                    {retrievals.map(item => (
-                                        <span
-                                            key={item.key}
-                                            className={`badge agent-${item.status || 'started'}`}
-                                        >
-                                            {item.label}
-                                            {typeof item.count === 'number' ? ` · ${item.count}` : ''}
-                                        </span>
-                                    ))}
-                                </div>
-                            )}
-                            {streamText && (
-                                <article className="assistant streaming">
-                                    <small>Mastermind · {streamKind === 'sections' ? 'Assessed sections · more analysis in progress' : 'Generating draft · review pending'}</small>
-                                    <div className="markdown" style={{ whiteSpace: 'normal' }}>
-                                        <ReactMarkdown
-                                            remarkPlugins={[remarkGfm]}
-                                            disallowedElements={['img']}
-                                            components={{
-                                                a: ({ children }) => <span>{children}</span>,
-                                                table: ({ node, ...props }) => (
-                                                    <div className="table-wrapper"><table {...props} /></div>
-                                                )
-                                            }}
-                                        >
-                                            {streamText}
-                                        </ReactMarkdown>
-                                    </div>
-                                </article>
-                            )}
-                            {!streamText && liveSources.length > 0 && (
-                                <small className="source-method">
-                                    {liveSources.length} source(s) collected — preparing answer…
-                                </small>
-                            )}
-                        </div>
+                        <LiveProgress status={status} activeAgents={activeAgents} retrievals={retrievals}
+                            streamText={streamText} streamKind={streamKind} liveSources={liveSources}/>
                     )}
 
                     {error && !mode && (
                         <p role="alert" className="error">
-                            {error}
+                            {friendlyNotice(error)}
                         </p>
                     )}
 
@@ -1227,14 +1106,14 @@ function App() {
                         {files.some(item => /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(item.name)) && <label className="file-option">
                             Image mode <select value={imageMode} disabled={busy} onChange={e => setImageMode(e.target.value)}>
                                 <option value="ocr">Extract text (OCR)</option>
-                                <option value="vision">Visual analysis (local vision model)</option>
+                                <option value="vision">Visual analysis</option>
                             </select>
                         </label>}
                     </div>}
                     {(savedFiles.length > 0 || guestFiles.length > 0) && <details className="saved-files">
                         <summary>{pid ? 'Project' : 'Chat'} files ({user ? savedFiles.length : guestFiles.length})</summary>
                         {user ? savedFiles.map(item => <div className="file-chip" key={item.id}>
-                            {item.filename} <small>{item.chunks} chunks</small>
+                            {item.filename}
                             <button type="button" disabled={locked} aria-label={'Delete '+item.filename} onClick={() => removeSavedFile(item)}>×</button>
                         </div>) : <><small>{guestFiles.map(item => item.filename).join(', ')}</small>
                             <button type="button" disabled={locked} onClick={() => {setGuestFiles([]); setUseSaved(false);}}>Clear guest files</button></>}
@@ -1246,15 +1125,15 @@ function App() {
 
                     {(files.length > 0 || (useSaved && (savedFiles.length > 0 || guestFiles.length > 0))) && <label className="file-option">
                         <input type="checkbox" checked={fullSummary} disabled={locked} onChange={e => setFullSummary(e.target.checked)}/>
-                        Full summary (up to 24 chunks; slower)
+                        Summarize the full document
                     </label>}
                     <label className="file-option">Sources
                         <select aria-label="Source mode" value={sourceMode} disabled={locked} onChange={e => setSourceMode(e.target.value)}>
                             <option value="auto">Automatic</option>
-                            <option value="knowledge">Knowledge Base (Pinecone only)</option>
-                            <option value="web">Web Search only</option>
-                            <option value="document">Uploaded Documents only</option>
-                            <option value="none">Direct Chat</option>
+                            <option value="knowledge">Knowledge base only</option>
+                            <option value="web">Web search only</option>
+                            <option value="document">Uploaded documents only</option>
+                            <option value="none">Direct chat</option>
                         </select>
                     </label>
                     <textarea

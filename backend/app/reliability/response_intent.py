@@ -13,7 +13,9 @@ class ResponseIntent:
             f"Response depth: {self.depth}; preferred format: {self.format}. "
             "Follow the user's requested format, length and deliverables. "
             "A brief request can require deep analysis; a complex task can request a short answer. "
-            "Use natural Markdown paragraphs, steps, tables and examples only where useful. "
+            "Use clear Markdown headings, short paragraphs separated by blank lines, and lists or tables when useful. "
+            "Keep evidence IDs for citations; do not print internal file paths, PDF page identifiers, tool or provider names unless the user explicitly asks. "
+            "Present explanations, examples and recommendations, not raw retrieved snippets. "
             "Do not impose fixed sections. Answer all requested parts; explain assumptions and "
             "ask only for facts that genuinely block progress. Avoid padding and repetition."
         )
@@ -40,7 +42,7 @@ def response_intent(state, settings):
         fmt = "summary"
     else:
         fmt = "natural answer"
-    cloud = getattr(settings, "llm_provider", "ollama") == "groq"
+    cloud = getattr(settings, "llm_provider", "ollama") in ("groq", "cloudflare")
     cap = getattr(settings, "cloud_response_max_tokens", 5000) if cloud else max(128, getattr(settings, "ollama_num_ctx", 4096)//2)
     tokens = {"brief": 450, "standard": 1500, "deep": cap}[depth] if cloud else {"brief": 320, "standard": 1000, "deep": 2000}[depth]
     if greeting:
@@ -51,7 +53,7 @@ def response_intent(state, settings):
 def direct_generation_budget(state, settings, *, repair=False):
     """Separate desired answer length from provider completion headroom."""
     profile = response_intent(state, settings)
-    cloud = getattr(settings, "llm_provider", "ollama") == "groq"
+    cloud = getattr(settings, "llm_provider", "ollama") in ("groq", "cloudflare")
     cap = getattr(settings, "cloud_response_max_tokens", 5000) if cloud else max(128, getattr(settings, "ollama_num_ctx", 4096)//2)
     base = max(profile.tokens, 1024 if cloud else 640)
     return min(cap, max(base + 256, base * 2) if repair else base)

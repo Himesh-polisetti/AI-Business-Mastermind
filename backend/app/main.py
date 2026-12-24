@@ -43,14 +43,15 @@ else:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     log.info(
-        "Starting %s v%s (env=%s, primary=%s, secondary=%s, keep_alive=%s, single_model=%s)",
+        "Starting %s v%s (env=%s, provider=%s, primary=%s, secondary=%s, keep_alive=%s, single_model=%s)",
         settings.app_name,
         settings.app_version,
         settings.app_env,
-        settings.ollama_primary_model,
-        settings.ollama_secondary_model,
+        settings.llm_provider,
+        settings.cloudflare_model if settings.llm_provider == "cloudflare" else settings.groq_model if settings.llm_provider == "groq" else settings.ollama_primary_model,
+        settings.ollama_secondary_model if settings.llm_provider == "ollama" else None,
         settings.ollama_keep_alive,
-        settings.ollama_single_model_mode,
+        settings.ollama_single_model_mode or settings.llm_provider != "ollama",
     )
     yield
     await close_ollama_client()

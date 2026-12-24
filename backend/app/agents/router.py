@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from backend.app.agents.memory import BusinessMemory, MemoryUpdate, context_text, merge_memory
 from backend.app.core.config import get_settings
 from backend.app.core.telemetry import get_telemetry
-from backend.app.services.llm import OllamaService, OllamaError, GroqError
+from backend.app.services.llm import OllamaService, OllamaError, GroqError, CloudflareError
 from backend.app.services.rag_selector import StrategyMode
 from backend.app.reliability.context import resolve_context
 from backend.app.reliability.policy import source_policy, capability_hints
@@ -185,9 +185,9 @@ def failure_summary(exc: Exception) -> str:
     if isinstance(cause, httpx.HTTPStatusError):
         return f"Provider HTTP {cause.response.status_code}"
     if isinstance(cause, httpx.TimeoutException) or isinstance(exc, TimeoutError):
-        return "Ollama request timed out"
+        return "Provider request timed out"
     if isinstance(cause, httpx.ConnectError):
-        return "Ollama connection failed"
+        return "Provider connection failed"
     if isinstance(cause, OllamaError) and str(cause) == "Ollama returned an empty response.":
         return "Ollama returned an empty response"
     if isinstance(exc, OllamaError):
@@ -282,9 +282,12 @@ async def route(state: dict[str, Any]) -> dict[str, Any]:
     ]
     primary = settings.effective_router_model
     alternate = settings.ollama_secondary_model if primary == settings.ollama_primary_model else settings.ollama_primary_model
+    if getattr(settings, "llm_provider", "ollama") == "cloudflare":
+        alternate = primary  # Same model for schema repair, never another provider.
     model = primary
     timeout = min(settings.ollama_timeout_seconds, settings.chat_request_timeout_seconds / 4, 90)
     service = OllamaService()
+    cloud_error = None
     try:
         for idx in range(2):
             try:
@@ -336,6 +339,9 @@ async def route(state: dict[str, Any]) -> dict[str, Any]:
             except Exception as exc:
                 detail = failure_summary(exc)
                 log.warning("router.attempt_failed model=%s error=%s detail=%s", model, type(exc).__name__, detail)
+                if isinstance(exc, CloudflareError):
+                    cloud_error = str(exc)
+                    break
                 if isinstance(exc, GroqError) and exc.status_code in (401,403,429):
                     break
                 # JSON mode avoids schema-grammar failures; retry on a smaller/alternate
@@ -363,7 +369,7 @@ async def route(state: dict[str, Any]) -> dict[str, Any]:
         return {**task_data, "route":"fallback", "complexity":"simple", "intent":"unspecified",
                 "routing_method":"error_fallback", "resolved_request":question,
                 "business_memory":memory.model_dump(exclude_none=True),
-                "errors":["Routing unavailable after two attempts; live research and knowledge retrieval were not performed."]}
+                "errors":[(cloud_error + " Routing unavailable; live research and knowledge retrieval were not performed.") if cloud_error else "Routing unavailable after two attempts; live research and knowledge retrieval were not performed."]}
     finally:
         if telemetry is not None:
             telemetry.record_stage("router", (time.perf_counter() - started) * 1000)
