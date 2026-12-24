@@ -107,3 +107,27 @@
 @keyframes status-enter{from{opacity:.55;transform:translateY(2px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.thinking-dots i,.working-label,.activity-ring,.stream-cursor{animation:none}.answer-footer summary::before,.agent-progress summary::before{transition:none}}
 @media(max-width:650px){.thread{gap:24px;padding:20px 17px}.assistant .markdown{font-size:15px;line-height:1.7}.markdown h1{font-size:23px}.markdown h2{font-size:19px}.markdown h3{font-size:17px}.markdown td,.markdown th{padding:9px 10px}.markdown table{font-size:13px}}
+
+
+.initializing-motion {
+    display: inline-block;
+    animation: initializingPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes initializingPulse {
+    0%, 100% {
+        opacity: 0.55;
+        transform: translateY(0);
+    }
+
+    50% {
+        opacity: 1;
+        transform: translateY(-3px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .initializing-motion {
+        animation: none;
+    }
+}
