@@ -1,137 +1,461 @@
-# AI Business Mastermind
+# Business Strategy Assistant
 
-AI Business Mastermind is a local-first, multi-agent business intelligence assistant powered by **FastAPI**, **React + Vite**, **LangGraph**, **Ollama**, **Pinecone**, **SQLite FTS5 BM25 + Knowledge Graph**, **Tavily**, and **MySQL**.
+**AI Business Mastermind | Multi-agent business intelligence and strategic decision support**
 
-**Current release: v2.1.0 release candidate** — adaptive response depth, unified evidence report, targeted review and typed order economics. See [v2.1 upgrade guide](V2_1_UPGRADE.md).
+![Version](https://img.shields.io/badge/version-2.1.0-blue)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB)
+![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688)
+![React](https://img.shields.io/badge/React-frontend-61DAFB)
+![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-**Previous release: v2.0.0 release candidate** — claim-aware synthesis, adaptive retrieval, natural-language financial tool binding, safe custom formulas, bounded provider calls and progressive SSE. See [v2.0 upgrade and testing guide](V2_0_UPGRADE.md) before running.
+## Overview
 
-Existing installation? Start with [V2_0_UPGRADE.md](V2_0_UPGRADE.md). Earlier upgrade files document historical releases only.
+Business Strategy Assistant is an AI-powered application designed to help entrepreneurs, small businesses and decision-makers develop actionable business strategies. It combines agentic AI application strategies, live market research, retrieval-augmented generation (RAG), deterministic financial calculations and contextual reasoning within a conversational workspace.
 
-## Key Capabilities
+Rather than relying on a single language-model response, the application selects appropriate capabilities for each request, gathers relevant evidence, performs supported calculations and synthesizes recommendations with explicit assumptions and limitations. It supports both cloud inference and local-first development.
 
-- **Email-verified signup:** Six-digit emailed verification code with expiry, resend cooldown and bounded attempts. User and session are created only after verification. SMTP is configurable; guest access and existing accounts are preserved. See [Email verification setup](docs/EMAIL_VERIFICATION.md).
+The primary objective is **business strategy and decision support**, with financial analysis serving as a supporting capability rather than replacing professional financial advice.
 
+## Key capabilities
 
-- **5 Specialist Agents:** Market (Tavily live research), Strategy (Pinecone dense/iterative RAG), Finance (structured tools, extracted user inputs and restricted Decimal expressions), Document (private uploaded reports), and Opportunity (dependency-aware idea comparison).
-- **Constrained Semantic Routing & Orchestration:** Every message goes to the semantic router, which selects direct conversation, clarification, web search, knowledge-base RAG, or specialist tasks. The same call extracts memory updates and chooses RAG mode. Python validates schema, explicit source constraints, capability hints, tool availability and execution limits. Independent research tasks remain bounded and parallel.
-- **Pinecone-first RAG:** Automatic and Knowledge Base modes use the existing dense index; Automatic may select bounded iterative dense retrieval. Local BM25 and Graph RAG are retained for backward-compatible explicit API modes only, not normal routing.
-- **Adaptive synthesis:** Complex requests use a bounded section plan and claim-level checks. Unsupported facts are removed; conditional actions and deterministic calculations survive factual evidence gaps. Sections arrive through SSE as assessed, with explicit limitations.
-- **Private multi-format documents:** Upload up to four files at once (PDF, DOCX, XLSX, PPTX, CSV, JSON, TXT, Markdown, PNG, JPEG, WebP, BMP, TIFF). Extract text across the file, retrieve relevant chunks with page/row/slide references, and optionally request a bounded full summary. OCR and local vision support scanned pages and images.
-- **Project workspaces & editable chat titles:** Organize conversations into separate business projects, add project details, rename chats manually, move chats, and reuse or remove saved extracted documents. Guests remain supported without persistent chat or document storage.
-- **Real-Time SSE Streaming:** Live draft tokens for direct chat and assessed-section delivery for complex reports, live agent execution badges, retrieval progress indicators, collapsible Sources & Evidence drawer, and per-response timing summaries via `POST /api/v1/chat/stream` (plus backward-compatible `POST /api/v1/chat/ask`).
-- **Performance & Reliability:** Pooled Ollama/Tavily HTTP clients, Ollama timing telemetry (`load_duration`, prompt/eval counts, model switches), bounded TTL LRU caches (embeddings, RAG, web search), configurable `OLLAMA_KEEP_ALIVE` and `OLLAMA_SINGLE_MODEL_MODE`, MySQL connection pooling, structured logging with secret redaction, security headers, CORS, and strictly opt-in LangSmith tracing.
+- Business planning, market analysis, customer acquisition, competitive positioning and operational recovery strategies.
+- Five specialist agents for market research, strategy, finance, document analysis and opportunity evaluation.
+- Structured semantic routing, dependency-aware planning and bounded parallel execution.
+- Pinecone-first knowledge retrieval, iterative vector search and optional legacy hybrid and graph retrieval.
+- Deterministic financial calculations, typed financial inputs, scenario analysis and restricted custom arithmetic.
+- Adaptive evidence-aware synthesis, claim checks, report completeness checks and partial-response recovery.
+- Live web research through Tavily, with source and evidence presentation.
+- Streaming responses using Server-Sent Events (SSE), agent execution indicators and timing information.
+- Private document analysis, saved project files, conversation history and business context.
+- Email-verified registration, authenticated workspaces and guest conversations.
+- Light and dark themes and Markdown-based answer presentation.
 
-See [docs/V2_ARCHITECTURE.md](docs/V2_ARCHITECTURE.md) for v2.0 execution, source constraints, tradeoffs and release gates.
+## System architecture
 
-## Routing and evaluation
+```mermaid
+flowchart TD
+    U[User] --> UI[React and Vite workspace]
+    UI --> CF[Cloudflare Pages API proxy]
+    CF --> API[FastAPI backend on Render]
+    API --> CTX[Conversation context and request controls]
+    CTX --> R[Semantic router]
+    R -->|Direct or clarification| G[Response generation]
+    R -->|Specialist request| P[Task planner and LangGraph orchestration]
+    P --> M[Market agent]
+    P --> S[Strategy agent]
+    P --> F[Finance agent]
+    P --> D[Document agent]
+    P --> O[Opportunity agent]
+    M --> T[Tavily research]
+    S --> V[Pinecone retrieval]
+    F --> C[Deterministic calculation engine]
+    D --> X[Document extraction and retrieval]
+    O --> E[Opportunity comparison]
+    T --> Q[Evidence and calculation synthesis]
+    V --> Q
+    C --> Q
+    X --> Q
+    E --> Q
+    Q --> H[Claim checks and report integrity]
+    H --> G
+    G --> SSE[SSE response delivery]
+    SSE --> UI
+    API <--> DB[(MySQL)]
+    API --> MAIL[Brevo or SMTP]
+    R -.-> L[Configurable LLM provider]
+    G -.-> L
+```
 
-Each turn uses a structured LLM decision. For direct conversation, a separate local LLM answer call follows the compact routing decision, without retrieval or specialist synthesis. For specialist research, use only selected agents. The router resolves follow-ups and extracts user-provided budget, skills, location, resources, business idea, goals and constraints in the same call. Signed-in chat memory is stored in existing assistant message metadata, while guests keep memory in the current browser chat only. The RAG executor respects index availability and iteration limits.
+The diagram represents the logical cloud deployment and major execution paths. Not every request invokes every agent or validation stage. Local development uses the Vite proxy instead of Cloudflare Pages.
 
-| User request | Expected path |
-|---|---|
-| Can you help me to start a bussiness? | Direct clarification; router and conversational answer calls, no retrieval |
-| Suggest three low-cost business ideas | Direct local LLM; no retrieval |
-| Major markets in Vizag | Market agent only |
-| How can I attract customers to my fish shop? | Strategy agent only |
-| Full local feasibility study with costs and competition | Planner + relevant agents + bounded review |
+## AI application strategies
 
-Run `python -m unittest evaluations.test_llm_routing -v` for mocked offline contract checks, or `python -m evaluations.run --routing-only` for live model routing and memory evaluation. The evaluator requires exact agent sets and reports over-routing, missing agents, latency and model calls.
+### 1. Semantic routing and adaptive orchestration
 
-## Prerequisites
+The router produces a structured decision describing the appropriate response path, selected specialists, retrieval mode and relevant conversation context. Python validates the decision and applies source constraints, tool availability and execution budgets. Simple conversational requests bypass unnecessary specialist execution; complex requests may use a dependency-aware task plan.
 
-- Python 3.11+
-- Node.js 20+
-- MySQL & Ollama (`qwen3.5:4b-q4_K_M`, `qwen3.5:2b-q4_K_M`, `nomic-embed-text`)
-- Pinecone and Tavily API keys
+| Specialist | Responsibility |
+| --- | --- |
+| Market | Live market information, competition and external research |
+| Strategy | Knowledge-backed recommendations and business planning |
+| Finance | Structured calculations, financial diagnosis and scenarios |
+| Document | Evidence extraction from private uploaded documents |
+| Opportunity | Comparison and evaluation of business opportunities |
 
-## Setup & Execution
+### 2. Retrieval-augmented generation
 
-### 1. Backend Environment
+The normal Automatic and Knowledge Base paths use Pinecone dense retrieval. Bounded iterative retrieval can refine evidence when additional context is required. SQLite FTS5 BM25, reciprocal rank fusion and knowledge-graph retrieval remain available for explicit legacy retrieval modes; they are not automatically used for every request.
+
+Retrieval is subject to relevance thresholds, evidence budgets and source restrictions. Missing evidence is surfaced rather than treated as verified knowledge.
+
+### 3. Financial reasoning and deterministic calculations
+
+The financial reliability layer separates supported arithmetic from natural-language generation. It includes typed order and volume economics, financial context extraction, scenario calculations and restricted Decimal-based custom expressions. Supported follow-ups can reuse recent user-provided figures and corrections.
+
+Examples include revenue projections, cost breakdowns, unit economics, budget allocation and sensitivity analysis. Assumptions and illustrative scenarios should be distinguished from measured market data. Incomplete cost information limits any net-profit estimate.
+
+### 4. Evidence-aware synthesis and reliability
+
+Complex requests can use adaptive section planning, unified synthesis, claim-level evidence checks, targeted review and bounded repair. Report-integrity checks can identify certain missing sections and contradictions. Recovery paths can preserve supported calculations and provide a partial report when generation or retrieval fails.
+
+Request-level LLM, retrieval and web-call budgets limit unbounded execution. These mechanisms improve reliability but do not guarantee factual accuracy, complete coverage or correct interpretation of every request.
+
+### 5. Provider abstraction
+
+| Provider | Role |
+| --- | --- |
+| Cloudflare Workers AI | Cloud inference for routing, generation and structured reasoning |
+| Ollama | Local inference, optional local embeddings and vision |
+| Groq | Alternative cloud inference provider |
+
+Workers AI supports a default model and optional primary and secondary model overrides. With no secondary configured, routing and generation use the primary model. Provider selection is configurable; HTTP failures do not automatically trigger cross-provider failover.
+
+## Technology stack
+
+| Layer | Technologies |
+| --- | --- |
+| Frontend | React 18, Vite 6, JavaScript, CSS, React Markdown, remark-gfm |
+| Backend | Python, FastAPI, Uvicorn, Pydantic |
+| AI orchestration | LangGraph, structured LLM routing and task planning |
+| Inference | Cloudflare Workers AI, Ollama, Groq |
+| Retrieval | Pinecone, SQLite FTS5 BM25, knowledge graph |
+| Database | MySQL, SQLAlchemy |
+| Research | Tavily API |
+| Email | Brevo API or SMTP |
+| Document processing | Multi-format text extraction, optional Tesseract OCR and local vision |
+| Streaming | Server-Sent Events |
+| Infrastructure | Cloudflare Pages, Render, Docker, Nginx |
+| Observability and testing | Structured logs, optional LangSmith, pytest, Node test runner, GitHub Actions |
+
+## Project structure
+
+```text
+AI-Business-Mastermind/
+├── backend/
+│   ├── app/
+│   │   ├── agents/          # Routing, planning, state and orchestration
+│   │   ├── api/routes/      # Chat, health and other route modules
+│   │   ├── core/            # Configuration, caching, logs and telemetry
+│   │   ├── database/        # Models, sessions and repositories
+│   │   ├── reliability/     # Financial reasoning, evidence and recovery
+│   │   ├── schemas/         # Request and response schemas
+│   │   ├── services/        # LLM, RAG, research, documents and email
+│   │   └── main.py          # FastAPI entry point
+│   └── tests/
+├── frontend/
+│   ├── functions/api/       # Cloudflare Pages API proxy
+│   ├── src/                 # React workspace and presentation
+│   ├── tests/
+│   └── package.json
+├── docs/                    # Architecture and setup documentation
+├── evaluations/             # Routing and reliability evaluations
+├── infra/                   # Dockerfiles and Nginx configuration
+├── scripts/                 # Database setup and knowledge ingestion
+├── .github/workflows/       # CI configuration
+├── .env.example
+├── compose.yaml
+├── requirements.txt
+├── requirements-dev.txt
+└── README.md
+```
+
+## Local installation
+
+### Prerequisites
+
+- Python 3.11+ (Python 3.12 recommended)
+- Node.js 20+ and npm
+- MySQL database
+- Credentials for the selected inference, retrieval, research and email services
+- Ollama and Tesseract only when using the corresponding local features
+
+### 1. Create the Python environment
+
+Run from the repository root in PowerShell:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
-Copy-Item .env.example .env   # Skip if .env already exists
 ```
 
-Configure `.env` with your MySQL credentials, Pinecone/Tavily API keys, and Ollama tuning. For **4 GB VRAM / 16 GB RAM** systems (e.g., RTX 2050 Laptop):
+Create a local configuration file if one does not already exist:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Never overwrite an existing `.env` without backing up its settings.
+
+### 2. Configure environment variables
+
+The following is a cloud-oriented example. Replace placeholders privately and retain other relevant defaults from `.env.example`.
 
 ```dotenv
-OLLAMA_KEEP_ALIVE=10m
-OLLAMA_MAX_CONCURRENCY=1
-AGENT_PARALLEL_LIMIT=2
-OLLAMA_SINGLE_MODEL_MODE=true   # Optional: avoid router/synthesis text-model swaps
+APP_NAME=Business Strategy Assistant
+APP_ENV=development
+
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_USER=root
+MYSQL_PASSWORD=<your-password>
+MYSQL_DATABASE=ai_business_mastermind
+MYSQL_SSL=false
+
+LLM_PROVIDER=cloudflare
+CLOUDFLARE_ACCOUNT_ID=<your-account-id>
+CLOUDFLARE_API_TOKEN=<your-token>
+CLOUDFLARE_MODEL=@cf/openai/gpt-oss-20b
+CLOUDFLARE_PRIMARY_MODEL=
+CLOUDFLARE_SECONDARY_MODEL=
+UNIFIED_SYNTHESIS_ENABLED=true
+FINANCE_DYNAMIC_ENABLED=true
+
+EMBEDDING_PROVIDER=pinecone
+PINECONE_API_KEY=<your-key>
+PINECONE_INDEX=mastermind-vectors
+PINECONE_NAMESPACE=shared-business-knowledge
+PINECONE_EMBEDDING_MODEL=llama-text-embed-v2
+
+TAVILY_API_KEY=<your-key>
+
+EMAIL_PROVIDER=brevo
+BREVO_API_KEY=<your-key>
+BREVO_FROM_EMAIL=<verified-sender-email>
+BREVO_FROM_NAME=Business Strategy Assistant
+SIGNUP_OTP_SECRET=<generated-secret>
+
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 ```
 
-### 2. Initialize or Upgrade MySQL
+Use a model available in your Workers AI account. The example model is the repository template default, not a guarantee of the live deployment's current model. Ensure the Pinecone index is compatible with the selected embedding model and that existing vectors use the same embedding space. Configure database TLS as required by your host.
 
-For a new database, run `scripts/create_database.sql`. For an existing database, back up first; the following command adds the new project and document tables and a nullable project ID to existing chats without recreating them:
+Generate an OTP secret locally:
+
+```powershell
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+For local inference, set `LLM_PROVIDER=ollama` and configure the Ollama model variables in `.env.example`. If using the default local models:
+
+```powershell
+ollama pull qwen3.5:4b-q4_K_M
+ollama pull qwen3.5:2b-q4_K_M
+ollama pull nomic-embed-text
+```
+
+For Groq, set `LLM_PROVIDER=groq` and configure `GROQ_API_KEY` and `GROQ_MODEL`.
+
+Check the effective provider without printing secrets:
+
+```powershell
+python -c "from backend.app.core.config import get_settings; print(get_settings().llm_provider)"
+```
+
+### 3. Initialize the database
+
+Create the database using `scripts/create_database.sql` in your MySQL client for a new installation. Then run:
 
 ```powershell
 python -m scripts.init_db
 ```
 
-### 3. Optional: Build Local BM25 & Knowledge Graph Indexes (Read-Only)
+Back up an existing database before applying schema updates. The financial reliability patch itself does not require a new schema migration.
 
-Not required for Automatic, Knowledge Base, or Agentic Vector modes. Only for explicit legacy local hybrid/graph modes. This reads your existing PDFs in `knowledge_base/` without modifying PDFs or touching Pinecone. Skip this if your existing local indexes are already available. The source archive does not include your private PDFs or local index.
+### 4. Prepare the knowledge base
+
+Configure an existing populated Pinecone index, or ingest your authorized knowledge documents using the repository's ingestion scripts. See [Pinecone migration](docs/PINECONE_MIGRATION.md) for details. Do not rebuild an existing compatible cloud index solely for the reliability update.
+
+For optional legacy local BM25 and graph indexes:
 
 ```powershell
 python -m scripts.build_rag_indexes --max-pages 60
 ```
 
-Use `--max-pages 0` for full-page indexing of every large textbook if desired. Reruns are incremental and skip already-indexed documents.
-
-### 4. Start Backend & Frontend
+### 5. Start the backend
 
 ```powershell
-# Terminal 1 (Backend)
-uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
+python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000
+```
 
-# Terminal 2 (Frontend)
+### 6. Start the frontend
+
+In a separate terminal:
+
+```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-| Service | URL |
+| Service | Local URL |
 | --- | --- |
-| Chat UI | http://localhost:5173 |
-| API Docs | http://127.0.0.1:8000/docs |
+| Application | http://localhost:5173 |
+| Backend | http://127.0.0.1:8000 |
+| Swagger UI | http://127.0.0.1:8000/docs |
 | Health | http://127.0.0.1:8000/api/v1/health |
-| Detailed Diagnostics | http://127.0.0.1:8000/api/v1/health/details |
-| Database Health | http://127.0.0.1:8000/api/v1/database/health |
-| SSE Stream Endpoint | `POST /api/v1/chat/stream` |
+| Detailed health | http://127.0.0.1:8000/api/v1/health/details |
+| Database health | http://127.0.0.1:8000/api/v1/database/health |
 
-## Using Projects and Attachments
+## Cloud deployment
 
-- Sign in to create a project from the sidebar. Add a name and optional business details. Use **+ Chat** inside the project, or move an existing chat with its arrow icon. The pencil icon changes a chat title directly; no LLM call is made.
-- Attach a report using the composer. Normal document retrieval searches across all extracted chunks and includes only relevant evidence in the prompt. After a successful signed-in answer, extracted chunks are saved in MySQL and can be selected for the next answer via **Use saved project/chat files**. Deleting a project unassigns its conversations rather than deleting them. Removing a saved file stops future retrieval; historical answers remain.
-- In a guest chat the extracted documents remain in browser memory until cleared or the session is closed; the backend does not persist them.
-- OCR is the default image mode. Install [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) separately for scanned documents and images containing text. On Windows, if necessary, put the full installed `tesseract.exe` path in `.env`, for example:
+| Service | Deployment responsibility |
+| --- | --- |
+| Cloudflare Pages | React frontend and same-origin API proxy |
+| Render | FastAPI application |
+| Cloudflare Workers AI | Cloud LLM inference |
+| MySQL | Persistent application data |
+| Pinecone | Shared vector knowledge base |
+| Tavily | Live web research |
+| Brevo | Transactional verification emails |
+| GitHub | Version control and deployment integration |
 
-```dotenv
-TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe
-OCR_LANGUAGE=eng
-OLLAMA_VISION_MODEL=qwen3.5:2b-q4_K_M
+### Backend — Render
+
+Configure the backend service with the repository's Python dependencies and private environment variables. A Python-service start command is:
+
+```bash
+uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
 ```
 
-- Select **Visual analysis** for non-text photos, diagrams and charts. The configured local Ollama model must support image input. [Qwen3.5 2B's Ollama listing](https://ollama.com/library/qwen3.5:2b-q4_K_M) advertises vision, so the existing tag is the default; actual hardware availability and speed depend on your installed Ollama version and model. Leave the setting empty to disable vision. No new paid LLM service is required.
-- **Full summary** is opt-in for up to 24 extracted chunks and makes up to six additional sequential local LLM calls. Larger files remain searchable in normal mode. This is a lossy summary, not a guarantee that all information is captured.
+For a Docker deployment, the repository also provides `infra/Dockerfile.backend`. Configure production database connectivity, provider credentials and `APP_ENV=production`. Verify the health endpoints before connecting the frontend.
 
-See [UPGRADE.md](UPGRADE.md) for exact upgrade steps, limits, and test coverage.
+### Frontend — Cloudflare Pages
 
-## Testing, Evaluation & Build
+| Setting | Value |
+| --- | --- |
+| Root directory | `frontend` |
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| Environment variable | `RENDER_BACKEND_URL` = deployed backend origin |
+
+The Pages Function in `frontend/functions/api/[[path]].js` forwards `/api` requests to Render and preserves streaming response bodies. It returns a structured 503 response when the backend is unavailable or returns an unexpected HTML page.
+
+Set the correct backend URL in the Pages environment. Configure production CORS origins where applicable. Keep provider credentials exclusively on the backend.
+
+When automatic Git deployment is enabled, pushing to the configured production branch triggers a new deployment. Frontend-only changes do not require a backend code change, although hosting services may still rebuild based on their configured triggers.
+
+## API reference
+
+The main application mounts the chat, health and database-health routers. The following are selected active endpoints under `/api/v1`:
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Service health |
+| GET | `/health/details` | Detailed diagnostics |
+| GET | `/database/health` | Database connectivity |
+| POST | `/chat/signup` | Start email-verified registration |
+| POST | `/chat/signup/resend` | Resend verification code |
+| POST | `/chat/signup/verify` | Complete verification |
+| POST | `/chat/signin` | Sign in |
+| POST | `/chat/signout` | Sign out |
+| GET | `/chat/me` | Current session |
+| POST | `/chat/ask` | Non-streaming answer |
+| POST | `/chat/stream` | Streaming answer via SSE |
+| POST | `/chat/attachment` | Process an attachment |
+| GET | `/chat/history` | Conversation history |
+| GET | `/chat/history/{cid}` | Retrieve a conversation |
+| PATCH | `/chat/history/{cid}` | Update conversation metadata |
+| GET / POST | `/chat/projects` | List or create projects |
+| PATCH / DELETE | `/chat/projects/{pid}` | Update or remove a project |
+| GET | `/chat/files` | List saved files |
+| DELETE | `/chat/files/{did}` | Remove a saved file |
+
+See `/docs` for request schemas and the complete active API contract.
+
+## Workspaces and document analysis
+
+Authenticated users can create business projects, organize conversations, rename chats and reuse saved extracted documents. Guest conversations do not persist chat or document data in MySQL.
+
+The attachment workflow supports up to four files at a time, including PDF, DOCX, XLSX, PPTX, CSV, JSON, TXT, Markdown and common image formats. Retrieval selects relevant extracted chunks with available page, row or slide references. Optional full summaries are bounded and may omit details.
+
+Scanned PDFs and image text require working OCR configuration. Non-text visual analysis depends on a compatible configured local vision model. Cloud text inference alone does not guarantee OCR or image-analysis support.
+
+## Example use cases
+
+| Request | Typical capability |
+| --- | --- |
+| Develop a six-week recovery plan for a clothing store | Strategy, market research and financial scenarios |
+| Compare low-investment business opportunities | Opportunity evaluation and strategy |
+| Calculate target revenue from daily customer volume | Deterministic financial reasoning |
+| Analyze an uploaded business report | Private document retrieval and synthesis |
+| Research competition in a specific locality | Live market research with source constraints |
+
+## Security and privacy
+
+- Email verification uses expiring codes, resend cooldowns and bounded attempts.
+- Authenticated conversations and saved documents are scoped to their owners.
+- Server-side credentials are configured through environment variables.
+- Request size limits, production admission controls, security headers and CORS configuration are included.
+- Structured logging includes secret-redaction mechanisms; LangSmith tracing is opt-in.
+- Never commit `.env`, API tokens, private documents, database exports, virtual environments or dependency directories.
+
+External inference and research services may receive information necessary for processing requests. Review provider policies before submitting confidential business data. The application is not represented as independently security-audited.
+
+## Testing and validation
+
+From the repository root with development dependencies installed:
 
 ```powershell
-# Backend tests
-python -m pytest backend/tests -v
+python -m pytest backend/tests -q
+python -m evaluations.run --offline
+python -m evaluations.recovery_replay
+node --test frontend/tests/presentation.test.js
+```
 
-# Live semantic routing + local RAG benchmark
-python -m evaluations.run
+Frontend production build:
 
-# Frontend production build
+```powershell
 cd frontend
+npm ci
 npm run build
 ```
+
+Optional live checks (require credentials and consume provider quota):
+
+```powershell
+python -m backend.tests.live_cloudflare_smoke
+python -m evaluations.recovery_replay --live
+```
+
+The reliability update's included verification notes report 374 backend tests, 20 routing evaluations, 10 frontend tests and a successful Vite build in its authoring environment. These are historical offline results, not independently rerun results for this checkout or proof of production behavior. Live evidence quality, latency and service availability must be tested separately.
+
+## Current release and limitations
+
+**v2.1.0 release candidate — Workers AI and financial reliability update**
+
+This release extends unified synthesis with configurable Workers AI model roles, typed financial context, follow-up calculation recovery, bounded evidence comparisons and report-integrity checks.
+
+- LLM outputs and retrieved sources can contain errors; important decisions require independent verification.
+- Research snippets may be insufficient, undated or unrepresentative of local market conditions.
+- Financial scenarios depend on the completeness and accuracy of inputs.
+- Free-tier inference, research and hosting quotas may affect availability and latency.
+- Cold starts can delay initial requests. An optional animated initialization indicator is a frontend presentation improvement, not a reduction in backend startup time.
+- OCR and visual analysis depend on deployment-specific dependencies and model availability.
+
+## Future improvements
+
+- Improve research-source credibility and evidence ranking.
+- Expand live regression coverage across business domains and model providers.
+- Improve cold-start handling, latency and provider-quota visibility.
+- Extend cloud document-processing support and financial reasoning coverage.
+
+## Additional documentation
+
+- [Reliability update](RELIABILITY_UPDATE.md)
+- [v2.1 upgrade guide](V2_1_UPGRADE.md)
+- [v2.0 architecture](docs/V2_ARCHITECTURE.md)
+- [Production architecture](docs/PRODUCTION_ARCHITECTURE.md)
+- [Email verification](docs/EMAIL_VERIFICATION.md)
+- [Pinecone migration](docs/PINECONE_MIGRATION.md)
+- [Validation report](docs/VALIDATION_REPORT.md)
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
+
+## Author
+
+**Polisetti Himesh**
+
+Developed as an applied AI and full-stack engineering project focused on agentic workflows, reliable business reasoning and practical decision support.
