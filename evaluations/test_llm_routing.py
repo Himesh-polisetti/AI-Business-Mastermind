@@ -151,10 +151,29 @@ class RoutingContract(unittest.TestCase):
 
     def test_failure_never_guesses_tools(self):
         mock = AsyncMock(side_effect=RuntimeError("unavailable"))
-        with patch.object(router.OllamaService,"generate",mock):
-            r = asyncio.run(router.route({"question":"latest market price", "business_memory":{"budget":"50000"}}))
+
+        with patch.object(router.OllamaService, "generate", mock):
+            r = asyncio.run(router.route({
+                "question": "Help me decide what to do next",
+                "business_memory": {"budget": "50000"}
+            }))
+
         self.assertEqual(r["route"], "fallback")
         self.assertNotIn("decision", r)
+        self.assertEqual(r["business_memory"]["budget"], "50000")
+
+    def test_failure_recovers_clear_market_intent(self):
+        mock = AsyncMock(side_effect=RuntimeError("unavailable"))
+
+        with patch.object(router.OllamaService, "generate", mock):
+            r = asyncio.run(router.route({
+                "question": "latest market price",
+                "business_memory": {"budget": "50000"}
+            }))
+
+        self.assertEqual(r["route"], "agent")
+        self.assertEqual(r["routing_method"], "capability_fallback")
+        self.assertEqual(r["decision"]["agents"], ["market"])
         self.assertEqual(r["business_memory"]["budget"], "50000")
 
 if __name__ == "__main__":
